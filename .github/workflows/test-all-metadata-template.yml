@@ -1,0 +1,378 @@
+# Reusable 85-batch metadata sweep for callers that provide a GraalVM archive artifact.
+# §AR-test-harness.3; §AR-test-harness.7.
+name: "Test all metadata"
+
+on:
+  workflow_call:
+    inputs:
+      test-matrix:
+        description: "JSON matrix with coordinates, nativeImageMode, and graalvmArtifact per batch"
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  test-all-metadata:
+    name: "🧪 ${{ matrix.coordinates }} [${{ matrix.nativeImageMode }}] (${{ matrix.graalvmArtifact }})"
+    runs-on: "ubuntu-22.04"
+    timeout-minutes: 480
+    env:
+      GVM_TCK_NATIVE_IMAGE_MODE: ${{ matrix.nativeImageMode }}
+      LOG_LINES: "300"
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix: ${{ fromJSON(inputs.test-matrix) }}
+    steps:
+      - name: "☁️ Checkout repository"
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: "Configure Gradle dependency-resolution backoff"
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.gradle"
+          cat >> "$HOME/.gradle/gradle.properties" <<'PROPERTIES'
+          systemProp.org.gradle.internal.network.retry.max.attempts=5
+          systemProp.org.gradle.internal.network.retry.initial.backOff=2000
+          systemProp.org.gradle.internal.repository.max.tentatives=3
+          systemProp.org.gradle.internal.repository.initial.backoff=3000
+          PROPERTIES
+
+      - name: "Restore Gradle modules"
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-${{ matrix.graalvmArtifact }}-gradle-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'tests/tck-build-logic/**/*.gradle', 'tests/tck-build-logic/build.gradle') }}
+
+      - name: "🛠️ Setup latest native-build-tools snapshot"
+        uses: ./.github/actions/setup-native-build-tools
+
+      - name: "Restore supplied GraalVM archive"
+        if: matrix.graalvmArtifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ matrix.graalvmArtifact }}
+          path: ${{ runner.temp }}/graalvm-artifact
+
+      - name: "🔧 Use supplied GraalVM"
+        env:
+          ARTIFACT_NAME: ${{ matrix.graalvmArtifact }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$ARTIFACT_NAME" ]]; then
+            echo "::error::A GraalVM artifact name is required"
+            exit 1
+          fi
+
+          ARTIFACT_DIR="$RUNNER_TEMP/graalvm-artifact"
+          if [[ ! -f "$ARTIFACT_DIR/graalvm-metadata.json" ]]; then
+            echo "::error::The GraalVM artifact is missing graalvm-metadata.json"
+            exit 1
+          fi
+
+          GRAALVM_HOME="$RUNNER_TEMP/graalvm"
+          mkdir -p "$GRAALVM_HOME"
+          tar -C "$GRAALVM_HOME" -xzf "$ARTIFACT_DIR/graalvm.tar.gz"
+          "$GRAALVM_HOME/bin/java" --version
+          "$GRAALVM_HOME/bin/native-image" --version
+          {
+            echo "GRAALVM_HOME=$GRAALVM_HOME"
+            echo "JAVA_HOME=$GRAALVM_HOME"
+            echo "GRAALVM_METADATA=$ARTIFACT_DIR/graalvm-metadata.json"
+          } >> "$GITHUB_ENV"
+          echo "$GRAALVM_HOME/bin" >> "$GITHUB_PATH"
+
+      - name: "🧪 Run '${{ matrix.coordinates }}' tests"
+        id: run-tests
+        env:
+          MATRIX_COORDINATES: ${{ matrix.coordinates }}
+          MATRIX_OS: "ubuntu-22.04"
+        run: |
+          set -euo pipefail
+
+          GRAALVM_ID="$(jq -er '.id | strings | select(length > 0)' "$GRAALVM_METADATA")"
+
+          mkdir -p test-all-results failure-logs
+          : > test-all-results/failures.ndjson
+          : > test-all-results/coordinates-to-test.txt
+
+          record_failure() {
+            local coordinates="$1"
+            local failure_type="$2"
+            local failed_command="$3"
+            local log_file="$4"
+            local name="${coordinates%:*}"
+            local failed_version="${coordinates##*:}"
+
+            tail -n "${LOG_LINES}" "$log_file" > test-all-results/log-tail.txt
+            jq -c -n \
+              --arg name "$name" \
+              --arg os "$MATRIX_OS" \
+              --arg graalvmId "$GRAALVM_ID" \
+              --arg metadataCommit "${{ github.sha }}" \
+              --arg nativeImageMode "$GVM_TCK_NATIVE_IMAGE_MODE" \
+              --arg runnerLogUrl "$RUNNER_LOG_URL" \
+              --arg failureType "$failure_type" \
+              --arg failedVersion "$failed_version" \
+              --arg failedCommand "$failed_command" \
+              --arg logLines "$LOG_LINES" \
+              --rawfile logTail test-all-results/log-tail.txt \
+              '{
+                name: $name,
+                os: $os,
+                graalvmId: $graalvmId,
+                metadataCommit: $metadataCommit,
+                nativeImageMode: $nativeImageMode,
+                runnerLogUrl: $runnerLogUrl,
+                failure: {
+                  failureType: $failureType,
+                  failedVersion: $failedVersion,
+                  failedCommand: $failedCommand,
+                  logLines: $logLines,
+                  logTail: $logTail
+                }
+              }' >> test-all-results/failures.ndjson
+          }
+
+          RUNNER_LOG_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+          MATCHING_MATRIX_OUTPUT_FILE="$(mktemp)"
+          GITHUB_OUTPUT="$MATCHING_MATRIX_OUTPUT_FILE" ./gradlew generateMatrixMatchingCoordinates -Pcoordinates="$MATRIX_COORDINATES"
+          cp "$MATCHING_MATRIX_OUTPUT_FILE" test-all-results/matching-matrix.txt
+          sed -n 's/^matrix=//p' test-all-results/matching-matrix.txt | jq -r '.coordinates[]' | sort > test-all-results/batch-coordinates.txt
+          if [[ ! -s test-all-results/batch-coordinates.txt ]]; then
+            echo "No coordinates were resolved for $MATRIX_COORDINATES"
+            exit 1
+          fi
+
+          set +e
+          ./gradlew pullAllowedDockerImages -Pcoordinates="$MATRIX_COORDINATES" 2>&1 | tee test-all-results/pull-batch.log
+          PULL_RESULT="${PIPESTATUS[0]}"
+          set -e
+
+          if [[ "$PULL_RESULT" -eq 0 ]]; then
+            cp test-all-results/batch-coordinates.txt test-all-results/coordinates-to-test.txt
+          else
+            echo "Batch Docker image pull failed. Pulling images per coordinate to isolate the failing library versions."
+            while IFS= read -r coordinates; do
+              safe_coordinates="$(printf '%s' "$coordinates" | tr '/:' '--')"
+              pull_log="failure-logs/pull-$safe_coordinates.log"
+              pull_command="./gradlew pullAllowedDockerImages -Pcoordinates=\"$coordinates\""
+
+              set +e
+              ./gradlew pullAllowedDockerImages -Pcoordinates="$coordinates" 2>&1 | tee "$pull_log"
+              coordinate_pull_result="${PIPESTATUS[0]}"
+              set -e
+
+              if [[ "$coordinate_pull_result" -eq 0 ]]; then
+                printf '%s\n' "$coordinates" >> test-all-results/coordinates-to-test.txt
+              else
+                record_failure "$coordinates" "docker image pull" "$pull_command" "$pull_log"
+              fi
+            done < test-all-results/batch-coordinates.txt
+          fi
+
+          if [[ ! -s test-all-results/coordinates-to-test.txt ]]; then
+            echo "No coordinates remain testable after Docker image pull failures."
+          else
+            bash ./.github/workflows/scripts/disable-docker.sh
+
+            if [[ "$PULL_RESULT" -eq 0 ]]; then
+              set +e
+              ./gradlew test -Pcoordinates="$MATRIX_COORDINATES" 2>&1 | tee test-all-results/batch-test.log
+              BATCH_TEST_RESULT="${PIPESTATUS[0]}"
+              set -e
+            else
+              BATCH_TEST_RESULT=1
+            fi
+
+            if [[ "$BATCH_TEST_RESULT" -ne 0 ]]; then
+              echo "Batch tests failed. Running each coordinate in the batch to find concrete failures."
+              while IFS= read -r coordinates; do
+                safe_coordinates="$(printf '%s' "$coordinates" | tr '/:' '--')"
+                version="${coordinates##*:}"
+                versions_json="$(jq -nc --arg version "$version" '[$version]')"
+                test_log="failure-logs/test-$safe_coordinates.log"
+
+                set +e
+                bash ./.github/workflows/scripts/run-consecutive-tests.sh "$coordinates" "$versions_json" 2>&1 | tee "$test_log"
+                test_result="${PIPESTATUS[0]}"
+                set -e
+
+                failed_line="$(grep -a "^FAILED" "$test_log" | head -n 1 || true)"
+                if [[ -n "$failed_line" ]]; then
+                  failure_type="$(printf '%s\n' "$failed_line" | awk -F'[][]' '{print $2}')"
+                  failed_version="$(printf '%s\n' "$failed_line" | awk -F'[][]' '{print $4}')"
+                  failed_command="$(printf '%s\n' "$failed_line" | awk -F'[][]' '{print $6}')"
+                  record_failure "${coordinates%:*}:$failed_version" "$failure_type" "$failed_command" "$test_log"
+                elif [[ "$test_result" -ne 0 ]]; then
+                  record_failure "$coordinates" "test harness" "bash ./.github/workflows/scripts/run-consecutive-tests.sh \"$coordinates\" '$versions_json'" "$test_log"
+                fi
+              done < test-all-results/coordinates-to-test.txt
+            fi
+          fi
+
+          RESOLVED_COORDINATES="$(jq -Rsc \
+            'split("\n") | map(select(length > 0))' test-all-results/batch-coordinates.txt)"
+          jq -s \
+            --arg graalvmId "$GRAALVM_ID" \
+            --arg metadataCommit "${{ github.sha }}" \
+            --arg nativeImageMode "$GVM_TCK_NATIVE_IMAGE_MODE" \
+            --arg coordinates "$MATRIX_COORDINATES" \
+            --argjson resolvedCoordinates "$RESOLVED_COORDINATES" \
+            '{
+              graalvmId: $graalvmId,
+              metadataCommit: $metadataCommit,
+              nativeImageMode: $nativeImageMode,
+              coordinates: $coordinates,
+              resolvedCoordinates: $resolvedCoordinates,
+              failures: .
+            }' test-all-results/failures.ndjson > result.json
+
+          if jq -e '.failures | length > 0' result.json > /dev/null; then
+            echo "has_failures=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_failures=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "📝 Compute artifact names"
+        id: artifact-name
+        env:
+          MATRIX_COORDINATES: ${{ matrix.coordinates }}
+          GRAALVM_ARTIFACT: ${{ matrix.graalvmArtifact }}
+        run: |
+          SAFE_COORDINATES="$(printf '%s' "$MATRIX_COORDINATES" | tr '/:' '--')"
+          BATCH="$SAFE_COORDINATES-$GRAALVM_ARTIFACT-$GVM_TCK_NATIVE_IMAGE_MODE"
+          echo "result_artifact=test-all-metadata-result-$BATCH" >> "$GITHUB_OUTPUT"
+          echo "failure_artifact=test-all-metadata-failure-logs-$BATCH" >> "$GITHUB_OUTPUT"
+          echo "result_file=result-$BATCH.json" >> "$GITHUB_OUTPUT"
+
+      - name: "📝 Rename result file for merged download"
+        run: mv result.json "${{ steps.artifact-name.outputs.result_file }}"
+
+      - name: "📦 Upload result artifact"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.artifact-name.outputs.result_artifact }}
+          path: ${{ steps.artifact-name.outputs.result_file }}
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: "📦 Upload failure log artifact"
+        if: steps.run-tests.outputs.has_failures == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.artifact-name.outputs.failure_artifact }}
+          path: |
+            failure-logs
+            test-all-results
+            ${{ steps.artifact-name.outputs.result_file }}
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: "❌ Fail batch when metadata tests failed"
+        if: steps.run-tests.outputs.has_failures == 'true'
+        run: exit 1
+
+  process-results:
+    name: "🧪 Process results"
+    runs-on: "ubuntu-22.04"
+    permissions:
+      actions: read
+      contents: read
+    needs: test-all-metadata
+    if: ${{ !cancelled() }}
+    outputs:
+      has-failures: ${{ steps.aggregate.outputs.has-failures }}
+    steps:
+      - name: "📥 Download matrix results"
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: metadata-test-results
+          pattern: test-all-metadata-result-*
+          merge-multiple: true
+
+      - name: "🧮 Aggregate test results"
+        id: aggregate
+        env:
+          TEST_MATRIX: ${{ inputs.test-matrix }}
+        run: |
+          set -euo pipefail
+
+          mapfile -t RESULT_FILES < <(find metadata-test-results -type f -name 'result-*.json' | sort)
+          if [[ "${#RESULT_FILES[@]}" -eq 0 ]]; then
+            echo "No result artifacts were found under metadata-test-results"
+            exit 1
+          fi
+
+          jq -s \
+            --arg metadataCommit "${{ github.sha }}" \
+            --argjson expectedBatches "$(jq '.include | length' <<< "$TEST_MATRIX")" \
+            '{
+              graalvmIds: ([.[].graalvmId] | unique),
+              metadataCommit: $metadataCommit,
+              nativeImageModes: ([.[].nativeImageMode] | unique),
+              expectedBatches: $expectedBatches,
+              batches: length,
+              complete: (length == $expectedBatches),
+              resolvedCoordinates: ([.[].resolvedCoordinates[]?] | unique | sort),
+              failures: ([.[].failures[]?] | sort_by(.name, .failure.failedVersion))
+            }' "${RESULT_FILES[@]}" > aggregate-results.json
+
+          FAILURE_COUNT="$(jq '.failures | length' aggregate-results.json)"
+          EXPECTED_BATCH_COUNT="$(jq '.expectedBatches' aggregate-results.json)"
+          BATCH_COUNT="$(jq '.batches' aggregate-results.json)"
+          COORDINATE_COUNT="$(jq '.resolvedCoordinates | length' aggregate-results.json)"
+          GRAALVM_IDS="$(jq -r '.graalvmIds | join(", ")' aggregate-results.json)"
+          {
+            echo "### GraalVM metadata sweep"
+            echo
+            echo "- GraalVM IDs: $GRAALVM_IDS"
+            echo "- Metadata commit: \`${{ github.sha }}\`"
+            echo "- Result batches: $BATCH_COUNT/$EXPECTED_BATCH_COUNT"
+            echo "- Resolved coordinates: $COORDINATE_COUNT"
+            echo "- Failures: $FAILURE_COUNT"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$FAILURE_COUNT" -gt 0 ]]; then
+            jq -r '.failures[] | "- \(.name):\(.failure.failedVersion) [\(.failure.failureType)]"' \
+              aggregate-results.json >> "$GITHUB_STEP_SUMMARY"
+            echo "has-failures=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has-failures=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "📦 Upload aggregate result"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: test-all-metadata-aggregate-results
+          path: aggregate-results.json
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: "❌ Fail when batch results are missing"
+        run: jq -e '.complete' aggregate-results.json > /dev/null
+
+  all-metadata-passed:
+    name: "🧪 All metadata tests have passed"
+    runs-on: "ubuntu-22.04"
+    timeout-minutes: 1
+    needs:
+      - test-all-metadata
+      - process-results
+    if: always()
+    steps:
+      - name: "All tests passed"
+        if: needs.test-all-metadata.result == 'success' && needs.process-results.result == 'success' && needs.process-results.outputs.has-failures != 'true'
+        run: exit 0
+
+      - name: "Some tests failed"
+        if: needs.test-all-metadata.result != 'success' || needs.process-results.result != 'success' || needs.process-results.outputs.has-failures == 'true'
+        run: exit 1
