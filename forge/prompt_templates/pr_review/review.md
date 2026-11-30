@@ -97,10 +97,12 @@ version), quotes the error, and says why it is not our metadata. For a library
 lane it adds the local reproduction with exact versions and the suspected Native
 Image cause with `oracle/graal` commit and pull request links. For a Spring AOT
 smoke test it adds the project and branch, and asks the assignee to find whether
-the bug is on the Native Image side or the Spring side. When the evidence is a GraalVM defect — a builder-internal
-`VMError`, `HostedError` or `shouldNotReachHere`, or forbidden metadata the agent emits on every
-generation — say so in `cause` and quote it in the body: a maintainer files the GraalVM ticket from it
-(§root/FS-graalvm-blocked-work.1). The primary error decides: a `VMError` or `HostedError` reported
+the bug is on the Native Image side or the Spring side. When the evidence is a GraalVM defect — the builder failing
+inside its own code rather than reporting the code it builds, or forbidden metadata the agent emits on
+every generation — say so in `cause` and quote it in the body (§root/FS-graalvm-blocked-work.1). A
+builder failure is not only a `VMError`, `HostedError` or `shouldNotReachHere`: any error the builder
+reports as unexpected whose stack runs through its own code counts, such as a `NoClassDefFoundError`
+it lets escape for a class whose absence it tolerates elsewhere. The primary error decides: a `VMError` or `HostedError` reported
 only as `Suppressed:` beside another failure, such as oracle/graal#14823's "Reflection metadata
 cannot be queried before analysis is complete", is not the cause; handle the primary error under
 the usual rules.
