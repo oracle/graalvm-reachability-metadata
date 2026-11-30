@@ -4,6 +4,11 @@ name: "Layered tests"
 on:
   schedule:
     - cron: "30 0 * * 0"
+  pull_request:
+    types: [synchronize]
+    branches: [master]
+    paths:
+      - '.github/workflows/layered-tests.yml'
   workflow_dispatch:
     inputs:
       lane:
@@ -24,7 +29,7 @@ on:
         required: true
         default: "all"
       java-version:
-        description: "GraalVM Java version"
+        description: "GraalVM Java version (use dev for a GraalVM master build)"
         required: true
         default: "latest-ea"
       native-image-mode:
@@ -36,12 +41,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: "layered-${{ github.event.schedule }}-${{ inputs.lane }}-${{ inputs.ref }}-${{ inputs.coordinates }}-${{ inputs.java-version }}-${{ inputs.native-image-mode }}"
+  group: "layered-${{ github.event.pull_request.number || github.event.schedule }}-${{ inputs.lane }}-${{ inputs.ref }}-${{ inputs.coordinates }}-${{ inputs.java-version }}-${{ inputs.native-image-mode }}"
   cancel-in-progress: true
 
 jobs:
   prepare-shards:
     name: "Prepare layered test shards"
+    # Opt this WIP pull request into the sweep without running it for other PRs.
+    if: ${{ github.event_name != 'pull_request' || (github.repository == 'oracle/graalvm-reachability-metadata' && github.event.pull_request.number == 12257) }}
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     outputs:
@@ -52,7 +59,8 @@ jobs:
       - name: "Resolve test ref"
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: ${{ inputs.ref || github.event.repository.default_branch }}
+          # Pass one immutable test revision to preparation and all shards. §FS-tests.3.6
+          ref: ${{ inputs.ref || (github.event_name == 'pull_request' && github.sha) || github.event.repository.default_branch }}
 
       - name: "Record test revision"
         id: revision
@@ -95,7 +103,7 @@ jobs:
     with:
       prepare-shared-base: ${{ inputs.lane != 'Dedicated Layered Tests' }}
       ref: ${{ needs.prepare-shards.outputs.revision }}
-      java-version: ${{ inputs.java-version || 'latest-ea' }}
+      java-version: ${{ inputs.java-version || (github.event_name == 'pull_request' && 'dev') || 'latest-ea' }}
       native-image-mode: ${{ inputs.native-image-mode || 'current-defaults' }}
 
   layered-tests:
