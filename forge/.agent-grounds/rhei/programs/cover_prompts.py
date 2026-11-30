@@ -41,7 +41,11 @@ def reporter_section(workspace: str, state: RunState) -> str:
     if not state.has_reporter_request or state.explore.passes > 0:
         return NO_REQUEST
     with open(runtime_path(workspace, "reporter-request.md"), encoding="utf-8") as handle:
-        return "Required on this pass. " + handle.read().strip()
+        return (
+            "The issue text below may ask for metadata. If it does, that is required on this pass. If it does not, "
+            "ignore this section and continue with the rest of the prompt. If nothing else is left to do, finish "
+            "without changes.\n\n" + handle.read().strip()
+        )
 
 
 def explored_report(report: DynamicAccessCoverageReport, explore: Explore) -> DynamicAccessCoverageReport:
@@ -91,12 +95,10 @@ def class_prompt(workspace: str, state: RunState, report: DynamicAccessCoverageR
 
 
 def basic_prompt(workspace: str, state: RunState) -> str:
-    why: str = ("No dynamic-access call site is left to target." if state.explore.listed else
-                "The dynamic-access call sites could not be listed: the native test image does not build yet.")
     lines: list[str] = [
         f"# Cover: {state.coordinate}",
         "",
-        f"{why} Write tests for the main public API in the allowed packages.",
+        "No dynamic-access call site is left to target. Write tests for the main public API in the allowed packages.",
         "",
         "## Reporter-requested metadata",
         "",
@@ -105,10 +107,10 @@ def basic_prompt(workspace: str, state: RunState) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_prompt(workspace: str, state: RunState, report: DynamicAccessCoverageReport | None) -> None:
+def write_prompt(workspace: str, state: RunState, report: DynamicAccessCoverageReport) -> None:
     """Render the prompt of the current mode into the `cover` handoff."""
     mode: str = state.explore.mode
-    if mode == MODE_BASIC or report is None:
+    if mode == MODE_BASIC:
         text: str = basic_prompt(workspace, state)
     elif mode == MODE_BULK:
         text = bulk_prompt(workspace, state, report)
