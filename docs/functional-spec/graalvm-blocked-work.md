@@ -21,11 +21,19 @@ links the `oracle/graal` GitHub issue and names the GraalVM ticket key,
 they are the only way to learn when the wait is over.
 
 Whoever finds the blocker declares it. Where no ticket exists, a maintainer
-opens one: tickets are filed as `oracle/graal` issues and mirrored to Jira. An
-agent or automation that cannot open a ticket labels the item
-`human-intervention` and quotes the evidence that GraalVM is at fault, so a
-maintainer files the ticket and adds `graalvm-bug` without re-deriving the
-diagnosis.
+opens one, or the agent that runs or monitors Forge does: tickets are filed as
+`oracle/graal` issues and mirrored to Jira. When a Forge run labels an issue
+`human-intervention` on a GraalVM signal, that agent takes it to a ticket
+without waiting for a maintainer to read the comment. It first searches
+`oracle/graal` for an issue that reports the same defect; when one exists, it
+adds this case to that issue as a comment instead of filing a duplicate.
+Otherwise it reproduces the failure on the latest GraalVM GA and EA, and files
+an issue only when the failure reproduces, naming the versions it fails and
+passes on: a public issue rests on a failure the current GraalVM still shows,
+and one that passes on both may already be fixed. An agent or automation that
+cannot open a ticket labels the item `human-intervention` and quotes the
+evidence that GraalVM is at fault, so whoever files the ticket and adds
+`graalvm-bug` need not re-derive the diagnosis.
 
 The evidence points at GraalVM when it shows either signal:
 
@@ -35,6 +43,14 @@ The evidence points at GraalVM when it shows either signal:
 - metadata the rules forbid (§FS-repository-functional-spec.5.1) that the
   Native Image agent emits on every generation; the report quotes the entry and
   the rule it breaks.
+
+The primary error decides. A builder-internal error reported only as
+`Suppressed:` beside another failure is not the signal: as
+[oracle/graal#14823](https://github.com/oracle/graal/issues/14823) reports,
+every failed analysis also carries `HostedError: Reflection metadata cannot be
+queried before analysis is complete`, whatever made it fail. Read as a signal,
+it would mark nearly every native failure as a GraalVM defect; the failure it
+accompanies is the cause, and it is judged like any other.
 
 A missing registration, an `UnsupportedFeatureError`, or a failure only a
 forbidden flag (§FS-test-contract.2.7.2) would silence is not a GraalVM defect:
