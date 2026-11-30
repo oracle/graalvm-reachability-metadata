@@ -103,7 +103,7 @@ jobs:
     with:
       prepare-shared-base: ${{ inputs.lane != 'Dedicated Layered Tests' }}
       ref: ${{ needs.prepare-shards.outputs.revision }}
-      java-version: ${{ inputs.java-version || 'latest-ea' }}
+      java-version: ${{ inputs.java-version || (github.event_name == 'pull_request' && 'dev') || 'latest-ea' }}
       native-image-mode: ${{ inputs.native-image-mode || 'current-defaults' }}
 
   layered-tests:
