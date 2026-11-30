@@ -488,8 +488,9 @@ add it. Valid cases include:
 A defect in GraalVM itself is a case Forge can only hand on: its ticket is a
 maintainer's to file, so Forge labels the item `human-intervention` and its
 explanation names the GraalVM signal it saw — a builder-internal `VMError`,
-`HostedError` or `shouldNotReachHere`, or forbidden metadata the agent emits on
-every generation (§root/FS-graalvm-blocked-work.1). Once a maintainer adds
+`HostedError` or `shouldNotReachHere`, any other builder-internal error that
+fails the build, or forbidden metadata the agent emits on every generation
+(§root/FS-graalvm-blocked-work.1). Once a maintainer adds
 `graalvm-bug`, that label holds the item out of claiming and review on its own
 (§FS-forge-run-requirements.2.1, §FS-published-pr-review.2), and out of the
 scanner that groups this labeled backlog by cause (§root/FS-graalvm-blocked-work.2).
