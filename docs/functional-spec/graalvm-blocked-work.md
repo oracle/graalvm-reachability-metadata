@@ -37,20 +37,26 @@ evidence that GraalVM is at fault, so whoever files the ticket and adds
 
 The evidence points at GraalVM when it shows either signal:
 
-- a builder-internal `VMError`, `HostedError` or `shouldNotReachHere` from
-  `native-image`: the builder failing inside itself rather than reporting the
-  code it builds;
+- the builder failing inside its own code rather than reporting the code it
+  builds: a `VMError`, `HostedError` or `shouldNotReachHere` from
+  `native-image`, or an error the builder reports as unexpected whose stack
+  runs through its own code, such as a `NoClassDefFoundError` it lets escape
+  for a class whose absence it tolerates elsewhere;
 - metadata the rules forbid (§FS-repository-functional-spec.5.1) that the
   Native Image agent emits on every generation; the report quotes the entry and
   the rule it breaks.
 
-The primary error decides. A builder-internal error reported only as
-`Suppressed:` beside another failure is not the signal: as
-[oracle/graal#14823](https://github.com/oracle/graal/issues/14823) reports,
-every failed analysis also carries `HostedError: Reflection metadata cannot be
-queried before analysis is complete`, whatever made it fail. Read as a signal,
-it would mark nearly every native failure as a GraalVM defect; the failure it
-accompanies is the cause, and it is judged like any other.
+Every error a failed build reports is judged by what it says, not by where it
+appears: the primary error and each one reported beneath it as `Suppressed:`
+may each be a GraalVM defect, and each that shows a signal is searched for in
+`oracle/graal`, then reproduced and filed when no issue reports it. Only the
+error that makes the build fail blocks the item; one that merely accompanies
+the failure blocks nothing.
+[oracle/graal#14823](https://github.com/oracle/graal/issues/14823) is why:
+it attaches `HostedError: Reflection metadata cannot be queried before analysis
+is complete` to every failed analysis, whatever made it fail, so holding items
+on it would hold every native failure, while the error beside it still decides
+the item and may be a GraalVM defect of its own.
 
 A missing registration, an `UnsupportedFeatureError`, or a failure only a
 forbidden flag (§FS-test-contract.2.7.2) would silence is not a GraalVM defect:
