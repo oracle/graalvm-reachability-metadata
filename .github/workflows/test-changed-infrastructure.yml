@@ -30,12 +30,17 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: "Test layered archive transfer"
+        run: python3 -m unittest discover -s .github/scripts/tests -p 'test_*.py'
+
       - name: "🔎 Detect relevant file changes"
         id: filter
         uses: ./.github/actions/detect-file-changes
         with:
           file-patterns: |
             - 'tests/tck-build-logic/**'
+            - 'tests/tck-test-support/**'
+            - '.github/workflows/test-changed-infrastructure.yml'
             - 'gradle/**'
             - 'build.gradle'
             - 'settings.gradle'
@@ -47,6 +52,10 @@ jobs:
         with:
           distribution: 'graalvm'
           java-version: '25'
+
+      - name: "Test shared TCK support"
+        if: steps.filter.outputs.changed == 'true'
+        run: ./gradlew -p tests/tck-test-support test
 
       - name: "🕸️ Populate matrix"
         id: set-matrix

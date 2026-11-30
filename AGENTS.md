@@ -272,13 +272,32 @@ last workaround citing it.
 ## Work blocked on GraalVM
 
 An issue or pull request stuck on a GraalVM or Native Image defect carries
-`graalvm-bug` and links the `oracle/graal` issue and the `GR-<n>` ticket; an
-agent that cannot file the ticket labels the item `human-intervention` and
-quotes the evidence (§FS-graalvm-blocked-work.1). Declare it in one comment that
-opens with both, as in `This is blocked on a GraalVM defect: oracle/graal#<n>
-(GR-<n>).`, then gives the error, the GraalVM versions it fails and passes on,
-and a reproducer. A workaround cites the ticket, so it can be removed once the
-fix reaches CI's GraalVM (§FS-graalvm-blocked-work.3).
+`graalvm-bug` and links the `oracle/graal` issue and the `GR-<n>` ticket
+(§FS-graalvm-blocked-work.1). The primary error decides whether GraalVM is at
+fault: a `HostedError` reported only as `Suppressed:`, such as
+oracle/graal#14823's "Reflection metadata cannot be queried before analysis is
+complete", comes with every failed build and is not the cause.
+
+When a Forge run you run or monitor labels an issue `human-intervention` and its
+comment shows a GraalVM signal, take it to a ticket yourself:
+
+1. Check the primary error against the two signals of §FS-graalvm-blocked-work.1;
+   stop if neither holds.
+2. Search `oracle/graal` issues for the same defect. If one exists, comment on
+   it with this case: the library, the error, and the GraalVM version the run
+   failed on. Then go to step 4.
+3. Otherwise reproduce the failure on the latest GraalVM GA and EA the host gate
+   uses. If it fails on either, file an `oracle/graal` issue with the error, the
+   versions it fails and passes on, and the steps that reproduce it. If it
+   passes on both, file nothing and say so on the Forge issue.
+4. Label the Forge issue `graalvm-bug` and declare it in one comment that opens
+   with both tickets, as in `This is blocked on a GraalVM defect:
+   oracle/graal#<n> (GR-<n>).`, then gives the error, the versions, and the
+   steps that reproduce it.
+
+An agent that cannot file the ticket labels the item `human-intervention` and
+quotes the evidence instead. A workaround cites the ticket, so it can be
+removed once the fix reaches CI's GraalVM (§FS-graalvm-blocked-work.3).
 
 ## Reviewing hand-authored maintainer PRs
 
