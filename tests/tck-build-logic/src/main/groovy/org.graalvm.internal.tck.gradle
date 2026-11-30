@@ -500,7 +500,7 @@ Provider<List<String>> pgoBuildArgs = providers.provider {
         // Recorded calling contexts are optional route evidence: a toolchain that does not
         // list the option still yields a profile Forge routes from samples
         // (§forge/AR-code-coverage-deep-navigation.1.1).
-        if (expertOptions.contains("PGOCallingContexts")) {
+        if (expertOptions =~ /\bPGOCallingContexts\b/) {
             buildArgs.add("-H:+PGOCallingContexts")
         }
         buildArgs.add("-H:+PrintAnalysisCallTree")

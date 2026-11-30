@@ -335,7 +335,8 @@ def correlate(
         "promptTargetIds": [record.target_ref.canonical_id for record in prompt_records],
         "bulkTargets": bulk_json,
         "caveats": report_caveats(
-            navigation, graph, library_methods is not None, profile.recorded_context_count
+            navigation, graph, library_methods is not None, profile.recorded_context_count,
+            len(recorded),
         ),
     }
     return report, prompt_records

@@ -122,6 +122,7 @@ def report_caveats(
         graph: CallGraph,
         library_methods_known: bool,
         recorded_contexts: int = 0,
+        recorded_targets: int = 0,
 ) -> list[str]:
     """Every caveat the report carries: what guidance can and cannot prove, and
     which input was missing (§AR-code-coverage-deep-navigation.1.2)."""
@@ -134,7 +135,12 @@ def report_caveats(
         "The profile carries no recorded calling contexts, so prompted routes come "
         "from sampled stacks and may rest on a static hop the run never took; build "
         "the PGO image with -H:+PGOCallingContexts to record every stack.",
-    ]) + ([] if library_methods_known else [
+    ]) + ([
+        # Recorded routes only, even when none exists (§AR-code-coverage-deep-navigation.2).
+        f"The profile records {recorded_contexts} calling contexts, but none ends in "
+        "a JaCoCo-covered method the call graph knows, so no target has a recorded "
+        "route and the prompt is empty; sampled routes stay ranked in the JSON report.",
+    ] if recorded_contexts and not recorded_targets else []) + ([] if library_methods_known else [
         "No library method list was supplied, so the deep universe still counts "
         "every JaCoCo-reported method, including any the library's own "
         "test-classifier artifact contributes.",

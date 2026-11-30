@@ -14,10 +14,12 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from utility_scripts import code_coverage_profile_report as report_module
 from utility_scripts.code_coverage_model import MethodRef
-from utility_scripts.code_coverage_profile_graph import CallGraph, load_call_graph
+from utility_scripts.code_coverage_profile_graph import FACTORY_METHOD_HOLDER, CallGraph, load_call_graph
+from utility_scripts.code_coverage_profile_miss import classify_miss
 from utility_scripts.code_coverage_profile_records import NearCallRecord
 from utility_scripts.code_coverage_profile_render import write_markdown
 from utility_scripts.code_coverage_profile_routes import (
@@ -34,6 +36,7 @@ from tests.code_coverage_profile_support import (
     PARSE_ID,
     RELOAD_ID,
     RESOLVE_ID,
+    _coverage,
     _load_inventory,
     _load_jacoco,
 )
@@ -187,6 +190,100 @@ class RecordedRouteTest(unittest.TestCase):
         ), group)
         self.assertNotIn("Observed (sampled):", markdown)
         self.assertNotIn("reload()", group.split("\n\n", 1)[0])
+
+
+
+ENTRY = MethodRef("app.Api", "run", (), "void")
+FIRST = MethodRef("app.First", "call", (), "void")
+SECOND = MethodRef("app.Second", "call", (), "void")
+TARGET = MethodRef("app.Internal", "target", (), "void")
+STUB = MethodRef(FACTORY_METHOD_HOLDER, "Widget_constructor_1", (), "app.Widget")
+WIDGET = MethodRef("app.Widget", "<init>", (), "void")
+
+
+class RecordedTieAndStepTest(unittest.TestCase):
+    """Recorded routes through a factory stub, ties settled by reach, and a
+    profile whose recorded stacks route nothing."""
+
+    def setUp(self) -> None:
+        methods: dict[int, MethodRef] = {1: ENTRY, 2: FIRST, 3: SECOND, 4: TARGET, 5: STUB, 6: WIDGET}
+
+        def edge(caller: int, callee: int, bci: str) -> dict:
+            return {"caller": caller, "callee": callee, "bci": bci, "is_direct": "true",
+                    "kind": "call", "invoke_id": int(bci)}
+
+        self.graph = CallGraph(
+            methods=methods,
+            key_to_id={ref.canonical_id: static_id for static_id, ref in methods.items()},
+            adjacency={1: [edge(1, 2, "1"), edge(1, 3, "2")], 2: [edge(2, 4, "3"), edge(2, 5, "4")],
+                       3: [edge(3, 4, "5")], 5: [edge(5, 6, "6")]},
+            path_aliases={5: WIDGET},
+        )
+        self.jacoco: dict = {
+            ENTRY.canonical_id: _coverage(ENTRY, covered=True),
+            FIRST.canonical_id: _coverage(FIRST, covered=True),
+            SECOND.canonical_id: _coverage(SECOND, covered=True),
+            TARGET.canonical_id: _coverage(TARGET),
+            WIDGET.canonical_id: _coverage(WIDGET),
+        }
+        self.profile = SampledProfile()
+
+    def _context(self, context_id: str, leaf: int, count: int) -> Sample:
+        return Sample(context_id=context_id, raw_context="", path=[(1, 1), (leaf, 0)],
+                      full_path=[(ENTRY, 1), (self.graph.methods[leaf], 0)],
+                      path_full_indexes=[0, 1], count=count)
+
+    def _run(self) -> dict:
+        return report_module.correlate(
+            self.profile, self.graph, {"targets": [{"id": ENTRY.canonical_id, "kind": "method"}]},
+            self.jacoco,
+        )[0]
+
+    def _path(self, report: dict, ref: MethodRef) -> dict:
+        return next(entry for entry in report["uncoveredPaths"] if entry["id"] == ref.canonical_id)
+
+    def test_a_constructor_behind_its_factory_stub_is_routed_by_the_stack(self) -> None:
+        self.profile.contexts = [self._context("context-first", 2, 1)]
+        report: dict = self._run()
+        widget: dict = self._path(report, WIDGET)
+        self.assertEqual(widget["joinKind"], "recorded")
+        self.assertEqual(widget["sampleContextId"], "context-first")
+        self.assertIn(WIDGET.canonical_id, report["promptTargetIds"])
+
+    def test_equally_short_stacks_settle_on_reach_classified_once_per_call(self) -> None:
+        """`second` has fewer records but more reach into the target, so it
+        wins; `first`'s three stacks share one call, classified once."""
+        self.profile.contexts = [
+            self._context("context-first-a", 2, 50),
+            self._context("context-first-b", 2, 40),
+            self._context("context-first-c", 2, 30),
+            self._context("context-second", 3, 1),
+        ]
+        reach: dict[int, int] = {2: 5, 3: 900}
+        judged: list[int] = []
+
+        def classify(record: NearCallRecord, *args: object) -> dict:
+            classification: dict = classify_miss(record, *args)
+            if record.target_id == 4:
+                judged.append(record.static_path[0])
+                classification["reach"] = reach[record.static_path[0]]
+            return classification
+
+        with mock.patch.object(report_module, "classify_miss", side_effect=classify):
+            report: dict = self._run()
+        target: dict = self._path(report, TARGET)
+        self.assertEqual(target["sampleContextId"], "context-second")
+        # One per distinct call while settling the tie, then the winner itself.
+        self.assertEqual(sorted(judged), [2, 3, 3])
+
+    def test_recorded_stacks_that_route_nothing_say_why_the_prompt_is_empty(self) -> None:
+        self.jacoco[FIRST.canonical_id] = _coverage(FIRST)
+        self.jacoco[SECOND.canonical_id] = _coverage(SECOND)
+        self.profile.contexts = [self._context("context-first", 2, 1)]
+        report: dict = self._run()
+        self.assertEqual(report["promptTargetIds"], [])
+        self.assertTrue(any("but none ends in a JaCoCo-covered method" in caveat
+                            for caveat in report["caveats"]))
 
 
 if __name__ == "__main__":

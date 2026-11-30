@@ -111,11 +111,11 @@ def recorded_record(
     (§AR-code-coverage-deep-navigation.2)."""
     return NearCallRecord(
         coverage=coverage,
-        target_id=route.edge["callee"],
+        target_id=route.target,
         target_state=target_state,
         join_kind="recorded",
-        static_path=[route.edge["caller"], route.edge["callee"]],
-        static_path_edges=[route.edge],
+        static_path=[route.caller] + [edge["callee"] for edge in route.edges],
+        static_path_edges=route.edges,
         sample=route.sample,
         sampled_join_path_index=route.join_path_index,
         public_api=public_api,
@@ -144,8 +144,16 @@ def settle_recorded_tie(
         recorded_record(record.coverage, route, record.target_state, record.public_api)
         for route in tied
     ]
+    # Reach depends on the route's calls, not on the stack that reached them,
+    # and one caller may have many equally short recorded stacks.
+    reach_by_calls: dict[tuple, int | None] = {}
     for candidate in records:
-        candidate.reach = classify(candidate)["reach"]
+        calls: tuple = tuple(
+            (edge["caller"], edge["callee"], edge.get("bci")) for edge in candidate.static_path_edges
+        )
+        if calls not in reach_by_calls:
+            reach_by_calls[calls] = classify(candidate)["reach"]
+        candidate.reach = reach_by_calls[calls]
     return min(
         records,
         key=lambda candidate: (

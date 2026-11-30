@@ -91,11 +91,22 @@ class RecordedRoute:
     step is the uncovered call (§AR-code-coverage-deep-navigation.2)."""
 
     sample: Sample
-    edge: dict
+    #: The uncovered call out of the stack's innermost frame, then any step
+    #: that stays inside the callee's source-level method, such as a factory
+    #: stub reaching its constructor.
+    edges: list[dict]
     #: Library frames from the test (or the outermost library frame) to the
     #: target along the stack, the uncovered call included.
     distance: int
     tested: bool
+
+    @property
+    def caller(self) -> int:
+        return self.edges[0]["caller"]
+
+    @property
+    def target(self) -> int:
+        return self.edges[-1]["callee"]
 
     @property
     def join_path_index(self) -> int:
@@ -108,7 +119,7 @@ class RecordedRoute:
             self.distance,
             not self.tested,
             -self.sample.count,
-            graph.methods[self.edge["caller"]].canonical_id,
+            graph.methods[self.caller].canonical_id,
             self.sample.context_id,
         )
 
@@ -403,6 +414,24 @@ def _recorded_distance(
     return library_frames + 1
 
 
+def _free_extensions(graph: CallGraph, call: dict) -> list[list[dict]]:
+    """The call, and the call followed by every step that stays inside its
+    callee's source-level method: such a step costs no distance, as in sampled
+    route search (§AR-code-coverage-deep-navigation.2)."""
+    callee_ref_id: str = translated_ref(call["callee"], graph).canonical_id
+    extensions: list[list[dict]] = [[call]]
+    seen: set[int] = {call["callee"]}
+    for edges in extensions:
+        for edge in graph.adjacency.get(edges[-1]["callee"], []):
+            if edge["kind"] == "dispatch" or edge["callee"] in seen:
+                continue
+            if translated_ref(edge["callee"], graph).canonical_id != callee_ref_id:
+                continue
+            seen.add(edge["callee"])
+            extensions.append(edges + [edge])
+    return extensions
+
+
 def recorded_routes(
         graph: CallGraph,
         profile: SampledProfile,
@@ -433,9 +462,10 @@ def recorded_routes(
                 continue
             if translated_ref(edge["callee"], graph).canonical_id == leaf_ref_id:
                 continue
-            routes.setdefault(edge["callee"], []).append(
-                RecordedRoute(sample, edge, distance, test_index is not None)
-            )
+            for edges in _free_extensions(graph, edge):
+                routes.setdefault(edges[-1]["callee"], []).append(
+                    RecordedRoute(sample, edges, distance, test_index is not None)
+                )
     for candidates in routes.values():
         candidates.sort(key=lambda candidate: candidate.rank_key(graph))
     return routes
