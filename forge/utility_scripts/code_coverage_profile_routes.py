@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import heapq
 from dataclasses import dataclass, field
+from typing import Protocol
 
 from utility_scripts.code_coverage_jacoco import JacocoMethodCoverage
 from utility_scripts.code_coverage_model import MethodRef
@@ -45,6 +46,16 @@ FRAMEWORK_TYPE_PREFIXES = (
 )
 
 TEST_TYPE_SUFFIXES = ("IT", "ITCase", "Test", "TestCase", "Tests")
+
+
+class FrameKinds(Protocol):
+    """Which stack frames are tests and which belong to the library: by test
+    source and library membership, never by class name
+    (§AR-code-coverage-deep-navigation.2)."""
+
+    def is_test(self, ref: MethodRef) -> bool: ...
+
+    def is_library(self, ref: MethodRef) -> bool: ...
 
 
 @dataclass
@@ -354,46 +365,56 @@ def sample_routes(
     return _multi_source_routes(graph, seeds, executed)
 
 
-def _innermost_test_frame_index(full_path: list[tuple[MethodRef, int]]) -> int | None:
+def _innermost_test_frame_index(
+        full_path: list[tuple[MethodRef, int]],
+        frames: FrameKinds,
+) -> int | None:
     for index in range(len(full_path) - 1, -1, -1):
-        if _looks_like_existing_test_frame(full_path[index][0]):
+        if frames.is_test(full_path[index][0]):
             return index
     return None
 
 
-def _recorded_distance(sample: Sample, graph: CallGraph, test_index: int | None) -> int:
-    """Library frames below the innermost test frame — or from the outermost
-    library frame when the stack holds none — consecutive frames of one
-    source-level method counted once, plus the uncovered call
-    (§AR-code-coverage-deep-navigation.2.2)."""
-    start: int = test_index + 1 if test_index is not None else next(
-        (index for index, (ref, _) in enumerate(sample.full_path)
-         if not _looks_like_framework_frame(ref)),
-        len(sample.full_path),
-    )
-    frames: int = 0
+def _recorded_distance(
+        sample: Sample,
+        graph: CallGraph,
+        test_index: int | None,
+        frames: FrameKinds,
+) -> int:
+    """Library frames below the innermost test frame — or the whole stack's,
+    when it holds none — consecutive frames of one source-level method counted
+    once, plus the uncovered call. Any other frame adds nothing
+    (§AR-code-coverage-deep-navigation.2.2).
+
+    A frame counts as the method a route names it by: a lambda body or class by
+    its creator, a factory stub by its constructor.
+    """
+    start: int = test_index + 1 if test_index is not None else 0
+    library_frames: int = 0
     last: str | None = None
     for ref, _ in sample.full_path[start:]:
-        if _looks_like_framework_frame(ref):
-            continue
         static_id: int | None = resolve_graph_id(graph, ref)
         shown: MethodRef = translated_ref(static_id, graph) if static_id is not None else ref
+        if not frames.is_library(shown):
+            continue
         if shown.canonical_id != last:
-            frames += 1
+            library_frames += 1
             last = shown.canonical_id
-    return frames + 1
+    return library_frames + 1
 
 
 def recorded_routes(
         graph: CallGraph,
         profile: SampledProfile,
         executed: dict[int, bool],
+        frames: FrameKinds,
 ) -> dict[int, list[RecordedRoute]]:
     """Every callee of a recorded stack's innermost frame, best route first.
 
     The innermost frame is a covered caller; the stack proves how a test
     reaches it, and the call into the callee is the only static step
-    (§AR-code-coverage-deep-navigation.2).
+    (§AR-code-coverage-deep-navigation.2). `frames` decides which frames are
+    tests and which count toward the distance.
     """
     routes: dict[int, list[RecordedRoute]] = {}
     for sample in profile.contexts:
@@ -404,8 +425,8 @@ def recorded_routes(
         leaf: int = sample.path[-1][0]
         if executed.get(leaf) is not True:
             continue
-        test_index: int | None = _innermost_test_frame_index(sample.full_path)
-        distance: int = _recorded_distance(sample, graph, test_index)
+        test_index: int | None = _innermost_test_frame_index(sample.full_path, frames)
+        distance: int = _recorded_distance(sample, graph, test_index, frames)
         leaf_ref_id: str = translated_ref(leaf, graph).canonical_id
         for edge in graph.adjacency.get(leaf, []):
             if edge["kind"] == "dispatch":

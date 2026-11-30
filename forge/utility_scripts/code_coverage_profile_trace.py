@@ -176,6 +176,42 @@ class GroupTrace:
         return files
 
 
+class FrameClassifier:
+    """Which stack frames are tests and which belong to the library, for both
+    `Observed` chains and recorded-route ranking
+    (§AR-code-coverage-deep-navigation.2).
+
+    A frame is a test frame when its source file exists in a suite, and a
+    library frame when its owner is one of the library's types — or, without
+    the library method list, any owner outside the runtime and harness
+    packages. Synthetic frames are neither, except a test lambda's generated
+    class, the only frame some stacks keep of the lambda.
+    """
+
+    def __init__(
+            self,
+            test_project: TestProject | None = None,
+            library_owners: set[str] | None = None,
+    ) -> None:
+        self.test_project: TestProject | None = test_project
+        self.library_owners: set[str] | None = library_owners
+
+    def test_source(self, ref: MethodRef) -> TestSource | None:
+        if self.test_project is None or (_is_synthetic(ref) and not _is_lambda_class(ref)):
+            return None
+        return self.test_project.source_of(ref.owner)
+
+    def is_test(self, ref: MethodRef) -> bool:
+        return self.test_source(ref) is not None
+
+    def is_library(self, ref: MethodRef) -> bool:
+        if _is_synthetic(ref):
+            return False
+        if self.library_owners is not None:
+            return ref.owner in self.library_owners
+        return not ref.owner.startswith((*FRAMEWORK_TYPE_PREFIXES, "com.oracle.svm."))
+
+
 def untraced(refs: list[MethodRef]) -> GroupTrace:
     """A chain of route frames alone, for a group no stack traces."""
     return GroupTrace([ObservedFrame(ref) for ref in refs])
@@ -203,21 +239,12 @@ class SampleTrace:
         self.profile: SampledProfile = profile
         self.graph: CallGraph = graph
         self.test_project: TestProject | None = test_project
-        self.library_owners: set[str] | None = library_owners
+        self.frames: FrameClassifier = FrameClassifier(test_project, library_owners)
         self._groups: dict[tuple[int, ...], GroupTrace] = {}
         self._occurrences: dict[int, list[tuple[Sample, int]]] | None = None
 
     def _test_source(self, ref: MethodRef) -> TestSource | None:
-        # A test lambda's generated class is the only frame some stacks keep
-        # of it, so it stays a test frame.
-        if self.test_project is None or (_is_synthetic(ref) and not _is_lambda_class(ref)):
-            return None
-        return self.test_project.source_of(ref.owner)
-
-    def _is_library(self, ref: MethodRef) -> bool:
-        if self.library_owners is not None:
-            return ref.owner in self.library_owners
-        return not ref.owner.startswith((*FRAMEWORK_TYPE_PREFIXES, "com.oracle.svm."))
+        return self.frames.test_source(ref)
 
     def _candidates(self, divergence: tuple[int, ...]) -> list[_Candidate]:
         """Every sample whose stack holds the divergence, at its outermost spot."""
@@ -322,7 +349,7 @@ class SampleTrace:
              if self._test_source(frames[index][0]) is not None),
             next(
                 (index for index in range(candidate.start)
-                 if self._is_library(frames[index][0]) and not _is_synthetic(frames[index][0])),
+                 if self.frames.is_library(frames[index][0])),
                 candidate.start,
             ),
         )
