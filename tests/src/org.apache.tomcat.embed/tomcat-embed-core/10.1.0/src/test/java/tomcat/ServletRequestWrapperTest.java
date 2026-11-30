@@ -6,25 +6,57 @@
  */
 package tomcat;
 
+import java.io.File;
+import java.net.http.HttpResponse;
+
 import jakarta.servlet.ServletRequestWrapper;
-import org.apache.catalina.connector.Connector;
-import org.apache.catalina.connector.Request;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 public class ServletRequestWrapperTest {
+    @TempDir
+    File base;
+
     @Test
-    void delegatesRequestAttributesAndRejectsNullReplacement() {
-        Request request = new Request(new Connector());
-        ServletRequestWrapper wrapper = new ServletRequestWrapper(request);
-        wrapper.setAttribute("trace", "request-1");
-        assertEquals("request-1", request.getAttribute("trace"));
-        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                () -> wrapper.setRequest(null));
-        assertFalse(error.getMessage().isBlank());
-        assertEquals("request-1", wrapper.getAttribute("trace"));
+    void delegatesRequestAttributesAndRejectsNullReplacement() throws Exception {
+        WrappingServlet servlet = new WrappingServlet();
+        try (EmbeddedApplication application = new EmbeddedApplication(base)) {
+            application.addServlet(servlet);
+            application.start();
+            HttpResponse<String> response = application.request("GET");
+            assertEquals(200, response.statusCode());
+        }
+        assertEquals("request-1", servlet.delegatedAttribute);
+        assertEquals("request-1", servlet.retainedAttribute);
+        assertNotNull(servlet.rejection);
+        assertFalse(servlet.rejection.getMessage().isBlank());
+    }
+
+    /// Wraps the container's request, so the test does not depend on Tomcat's
+    /// version-specific `Request` constructors.
+    public static class WrappingServlet extends HttpServlet {
+        volatile Object delegatedAttribute;
+        volatile Object retainedAttribute;
+        volatile IllegalArgumentException rejection;
+
+        @Override
+        protected void doGet(HttpServletRequest request, HttpServletResponse response) {
+            ServletRequestWrapper wrapper = new ServletRequestWrapper(request);
+            wrapper.setAttribute("trace", "request-1");
+            delegatedAttribute = request.getAttribute("trace");
+            try {
+                wrapper.setRequest(null);
+            } catch (IllegalArgumentException error) {
+                rejection = error;
+            }
+            retainedAttribute = wrapper.getAttribute("trace");
+        }
     }
 }
