@@ -3,6 +3,31 @@
 Rendered by Forge from the pre-push branch review of §FS-local-branch-review.
 Newest entry first; every non-approval is recorded, including one a repair later cleared.
 
+## 2026-10-19 — org.springframework.cloud:spring-cloud-consul-core:5.0.3 (#10911)
+
+**Spring validation dependency requires an out-of-scope Hibernate Validator metadata correction**
+
+FS-contribution-contract.2 limits this new-library contribution to the Spring Cloud Consul coordinate; routed owner metadata may add entries but may not remove or change existing entries. The branch modifies metadata/org.hibernate.validator/hibernate-validator/7.0.4.Final/reachability-metadata.json, and local gate evidence records that path in repo_fix_paths with human_intervention_required=true. Restoring the shared file and running the required finalization command makes the GraalVM 25 lane fail in nativeTestCompile with `Type not found during analysis: org.hibernate.validator.internal.constraintvalidators.bv.time.past.PastValidatorForReadablePartial`; the latest current-defaults and future-defaults lanes pass. Fixing this requires shared Hibernate Validator metadata rather than a target-coordinate repair.
+
+Infrastructure issue: https://github.com/oracle/graalvm-reachability-metadata/issues/11046 (#11046)
+
+## 2026-10-27 — org.springframework.boot:spring-boot-starter-security-oauth2-resource-server:4.1.2 (#11176)
+
+**Pre-push review unavailable**
+
+Forge could not obtain a readable pre-push review verdict. This records a review availability problem, not a reviewer finding against the branch.
+
+## 2026-10-20 — org.apache.cxf:cxf-rt-core:2.6.1 (#10984)
+
+**Generated test directly targets an OSGi class-loader path**
+
+FS-test-contract.4.5 forbids tests that target URL/plugin/OSGi class-loader paths. BundleDelegatingClassLoaderTest directly constructs CXF's OSGi BundleDelegatingClassLoader with a fake Bundle and custom ResourceAliasClassLoader, then invokes loadClass and getResource (lines 30-48); build.gradle adds org.osgi.core solely for that scenario. I considered a contribution-local repair, but the scenario itself is forbidden and it currently passes all recorded lanes, so deleting or rewriting it to unrelated behavior would weaken a passing generated test, which FS-contribution-contract.5.1 also forbids. The sanctioned unsupported-scenario removal does not apply because there is no unverifiable Native Image refusal. A maintainer must decide how to reconcile this passing OSGi fallback scenario with the contract.
+## 2026-10-21 — org.apache.aries.proxy:org.apache.aries.proxy.api:0.3 (#10969)
+
+**Test-local proxy implementation creates false library coverage**
+
+The generated proxy scenarios instantiated a test-local SimpleProxyManager, called java.lang.reflect.Proxy directly, and asserted the test implementation's behavior rather than behavior implemented by org.apache.aries.proxy.api. This violated FS-test-contract.1.3 and FS-test-contract.2.1 and produced test-only proxy metadata that did not justify target-library behavior.
+
 ## 2026-10-13 — org.springframework.modulith:spring-modulith-starter-jpa:2.1.0 (#10691)
 
 **Not-for-native-image review repairs leave stale descriptor guidance**

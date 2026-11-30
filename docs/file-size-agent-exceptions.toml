@@ -20,7 +20,7 @@ reason = """
 The baseline arm definition and the benchmark control plane are one subject: the arm contract is exactly the benchmark's arm-invariance contract, so splitting them would separate the contract from its enforcement.
 """
 [[exceptions]]
-path = "forge/.agents/rhei/templates/code-coverage-improvement/tasks/code-coverage-improvement.md"
+path = "forge/.agent-grounds/rhei/templates/code-coverage-improvement/tasks/code-coverage-improvement.md"
 match = "exact"
 rules = ["markdown-docs"]
 kind = "structural"
@@ -28,4 +28,138 @@ max_accepted = { value = 400, unit = "lines" }
 until = "indefinite"
 reason = """
 Rhei instantiates one task-plan file per template; the guided and naive task chains must live in this single file for the template to render either arm.
+"""
+[[exceptions]]
+path = "forge/docs/functional-spec/functional-spec.md"
+match = "exact"
+rules = ["markdown-docs"]
+kind = "deferred"
+max_accepted = { value = 463, unit = "lines" }
+until = "its remaining declarations move to topic files in the functional-spec folder home"
+reason = """
+The host requirements and the run outputs have moved to files of their own, which brings the file under the hard limit. The run requirements (about 180 lines) and the chunked dynamic-access semantics are the next subjects to move, but open Forge branches edit both now, so they move once those land rather than turning their edits into conflicts. Declaration IDs are stable across files in the folder home, so each move carries no citation churn.
+"""
+[[exceptions]]
+path = "forge/docs/architecture/workflow-pipeline.md"
+match = "exact"
+rules = ["markdown-docs"]
+kind = "deferred"
+max_accepted = { value = 279, unit = "lines" }
+until = "the state machine and its programs move to an architecture document of their own"
+reason = """
+The launcher loop and its exit codes have moved to AR-forge-launcher, leaving pointers at sections 1 and 2. The state machine and its programs (sections 3 and 4, about 170 non-blank lines) are a subject of their own too and belong in a child architecture document the pipeline links; the launcher, the programs and the template cite them section by section. Moving them brings the file under the 250 soft limit, but the move needs a new declaration ID and its citers migrated, and open Forge branches edit those sections, the prepare row above all, so the split waits for them to land rather than turning their edits into conflicts.
+"""
+[[exceptions]]
+path = "forge/docs/architecture/git-scripts.md"
+match = "exact"
+rules = ["markdown-docs"]
+kind = "deferred"
+max_accepted = { value = 400, unit = "lines" }
+until = "AR-pr-body's per-workflow pull request bodies and AR-actions-publication's trusted Actions publisher move to documents of their own"
+reason = """
+AR-forge-publication holds the local publication pipeline, the trusted Actions publisher and AR-pr-body's per-workflow pull request bodies. At 380 non-blank lines, moving the bodies (112) alone still leaves 268, over the 250 soft limit; moving the Actions publisher (79) too leaves about 189. Each is a subject of its own, and moving them is its own change, not part of an edit that only brings the not-for-native-image route's own declaration up to date, nor of a grund upgrade that only numbers the six body headings it now requires.
+"""
+[[exceptions]]
+path = "forge/docs/functional-spec/publication.md"
+match = "exact"
+rules = ["markdown-docs"]
+kind = "deferred"
+shadows = "hard"
+max_accepted = { value = 500, unit = "lines" }
+[[exceptions]]
+path = "docs/functional-spec/functional-spec.md"
+match = "exact"
+rules = ["markdown-docs"]
+kind = "deferred"
+max_accepted = { value = 400, unit = "lines" }
+until = "section 8 (how the repository is used) or the native-build-tools interface contract (section 4.7) moves to a document of its own in the functional-spec folder home, leaving about 240 lines"
+reason = """
+The file measures about 300 lines now that the version update automation (FS-library-version-update-automation) has moved whole to library-version-update-automation.md. One more subject has to go: the usage walkthroughs of section 8 (about 60 lines), which need new IDs and their citers migrated, or the native-build-tools interface contract of section 4.7 (about 60), whose move re-points every `FS-repository-functional-spec.4.7` citation. Each move is a change of its own rather than a side effect of adding one label row or of a grund upgrade that only rewrites citations and numbers headings here.
+"""
+[[exceptions]]
+path = "forge/dispatcher/claim_preflight.py"
+match = "exact"
+rules = ["source"]
+kind = "deferred"
+max_accepted = { value = 500, unit = "lines" }
+until = "the test-only batched preflight path is removed from forge/dispatcher"
+reason = """
+About 300 of the file's lines are the batched preflight (resolve_next_issue_claim_candidate_batch and the GraphQL preflight, skip and cache-skip helpers it calls), which only tests reach since the launcher fetches with gh issue list; only refresh_issue_payload_for_claim and get_open_blocking_issue_numbers are live. Moving that path to a sibling module would split dead code at the line count; removing it is the design fix and a change of its own.
+"""
+[[exceptions]]
+path = "forge/utility_scripts/host_requirements.py"
+match = "exact"
+rules = ["source"]
+kind = "deferred"
+max_accepted = { value = 600, unit = "lines" }
+until = "queue-requirement resolution moves to its own module"
+reason = """
+Resolving which queues a run serves from the FORGE_*_LIMIT variables is a responsibility apart from the host gate and belongs in a sibling module. An open branch rewrites the imports beside that block and the gate entry points that call it, so the move waits for that branch to land rather than conflicting with it.
+"""
+[[exceptions]]
+path = "forge/utility_scripts/host_graalvm_checks.py"
+match = "exact"
+rules = ["source"]
+kind = "deferred"
+max_accepted = { value = 600, unit = "lines" }
+until = "the shared GraalVM installation helpers move to their own module"
+reason = """
+The GraalVM installation helpers the dispatcher and the local CI verification share with the gate, finding a lane's home and proving its installation and agent, are a responsibility apart from the gate's version checks and belong in a sibling module. An open branch adds to those helpers now, so the move waits for it to land rather than conflicting with it.
+"""
+[[exceptions]]
+path = "forge/docs/architecture/code-coverage/workflow.md"
+match = "exact"
+rules = ["markdown-docs"]
+kind = "deferred"
+shadows = "hard"
+max_accepted = { value = 1000, unit = "lines" }
+[[exceptions]]
+path = "forge/docs/architecture/code-coverage/deep-navigation.md"
+match = "exact"
+rules = ["markdown-docs"]
+kind = "deferred"
+max_accepted = { value = 400, unit = "lines" }
+until = "miss classification (section 3) moves to a document of its own"
+reason = """
+Miss classification (section 3) is the largest section and a subject of its own beside route evidence and ranking; moving it re-points the citations that reach it by section number, so it is not done in a grund upgrade that only writes local section citations in full.
+"""
+[[exceptions]]
+path = "forge/utility_scripts/code_coverage_api_rank.py"
+match = "exact"
+rules = ["source"]
+kind = "deferred"
+max_accepted = { value = 600, unit = "lines" }
+until = "the call-graph algorithms move to a module of their own"
+reason = """
+The generic call-graph algorithms (graph loading, strongly connected components, reachable sets) share the module with the ranking and prompt rendering they serve; extracting them is a refactor with its own tests, not part of a grund upgrade that only writes two docstring citations in full.
+"""
+[[exceptions]]
+path = "docs/architecture/ci.md"
+match = "exact"
+rules = ["markdown-docs"]
+kind = "deferred"
+max_accepted = { value = 400, unit = "lines" }
+until = "the four workflow groups move to documents of their own"
+reason = """
+One file holds a declaration per workflow and composite action, in four groups (pull-request validation, scheduled, event-triggered, composite actions) that are subjects of their own; moving a group is its own change, not part of a grund upgrade that only numbers the four group headings it now requires.
+"""
+[[exceptions]]
+path = "docs/functional-spec/contribution-contract.md"
+match = "exact"
+rules = ["markdown-docs"]
+kind = "deferred"
+max_accepted = { value = 400, unit = "lines" }
+until = "the review disposition (section 5) moves to a document of its own"
+reason = """
+At 353 non-blank lines, section 5, the review disposition (160), is a subject of its own; moving it leaves about 193, under the 250 soft limit. The move re-points every FS-contribution-contract.5 citation, so it is its own change, not part of a grund upgrade that only re-points one routing citation to the metadata subsection it now names.
+"""
+[[exceptions]]
+path = "docs/functional-spec/test-contract.md"
+match = "exact"
+rules = ["markdown-docs"]
+kind = "deferred"
+max_accepted = { value = 501, unit = "lines" }
+until = "section 2.7's metadata and native-flag rules move to their own functional-spec document"
+reason = """
+The rules for hand-written metadata and native flags (section 2.7, about a quarter of the contract) are one subject with no document of their own yet; the remaining sections are cited by number across the specs, prompts and skills, so the split has to move 2.7 as a whole and re-point its citations.
 """

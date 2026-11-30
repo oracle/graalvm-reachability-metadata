@@ -3,7 +3,7 @@
 This document describes what the **GraalVM Reachability Metadata Repository** does for its users, who those users are, and the requirements that the repository, its build infrastructure, and its automation (Forge) must meet. For the structural and implementation overview that organizes these behaviors into components, see §AR-repository-architecture.
 §GOAL-tested-metadata §GOAL-broad-version-coverage §GOAL-fresh-metadata §GOAL-protect-shipped-metadata
 
-It is intended for agents, contributors, and downstream tooling owners who need a single, behavior-focused description of the system. The repository's moving parts are documented as modules that this spec cites at the point each behavior is stated: the test harness (§AR-test-harness), the CI workflows (§AR-repository-ci), and the metadata and tests suites (§FS-metadata, §FS-tests). Forge automation has its own functional spec in its namespace (§forge/FS-forge-functional-spec) and owns the derived metrics under `stats/` (§forge/FS-forge-run-metrics). For the task-oriented "what do I run, and when" view rather than the requirements, see [§8 How this repository is used](#8-how-this-repository-is-used).
+It is intended for agents, contributors, and downstream tooling owners who need a single, behavior-focused description of the system. The repository's moving parts are documented as modules that this spec cites at the point each behavior is stated: the test harness (§AR-test-harness), the CI workflows (§AR-repository-ci), and the metadata and tests suites (§FS-metadata, §FS-tests). Forge automation has its own functional spec in its namespace (§forge/FS-forge-functional-spec) and owns the derived metrics under `stats/` (§forge/FS-forge-run-metrics). For the task-oriented "what do I run, and when" view rather than the requirements, see [§FS-repository-functional-spec.8 How this repository is used](#8-how-this-repository-is-used).
 
 ---
 
@@ -19,8 +19,8 @@ Reachability metadata describes reflection, JNI, resource access, serialization,
 | --- | --- | --- |
 | **Application developer** using GraalVM Native Image | Build a native image of an application that depends on third-party libraries without writing reachability metadata by hand; check whether a given library is supported; request support for a missing library. | Consumes metadata indirectly — the GraalVM Gradle/Maven plugin downloads it from this repository at build time. Checks support via `curl … check-library-support.sh \| bash -s "<group>:<artifact>:<version>"` or by browsing [the libraries-and-frameworks page](https://www.graalvm.org/native-image/libraries-and-frameworks/). Requests a new library by filing a [`01_support_new_library`](../../.github/ISSUE_TEMPLATE/01_support_new_library.yml) issue, or updates an existing one via [`02_update_existing_library`](../../.github/ISSUE_TEMPLATE/02_update_existing_library.yml). |
 | **Community contributor** | Add support for a missing library or update an existing entry to a newer library version. | Files a "library-new-request" or "update existing library" issue; the automation picks it up, optionally guided by custom instructions the contributor supplies. |
-| **Reviewer / Maintainer** of this repo | Sign off on PRs after automated review has enforced licensing, security, and metadata quality rules. | Agents run the review skills under [skills/](../../skills/) (e.g. `review-library-new-request`, `review-fixes-javac-fail`, `review-fixes-java-run-fail`, `review-fixes-native-image-run-fail`, `review-library-bulk-update`, `close-new-library-support-pr`) against the [REVIEWING.md](../REVIEWING.md) checklist; CI runs the same gates. The reviewer does the final human check before merge. |
-| **Repository automation (Forge)** | Generate or repair metadata using LLM-driven pipelines. | Per coordinate, the toolkit can: (1) **add support for a new library** — generate a JUnit / Kotlin / Scala test suite, scaffold metadata, and iterate until JVM-mode tests pass and dynamic-access is collected ([`add_new_library_support.py`](../../forge/ai_workflows/drivers/add_new_library_support.py)); (2) **fix a Java compilation (`javac`) failure** raised by a library version bump ([`fix_javac_fail.py`](../../forge/ai_workflows/drivers/fix_javac_fail.py)); (3) **fix a JVM-mode (`javaTest`) runtime failure** raised by a version bump ([`fix_java_run_fail.py`](../../forge/ai_workflows/drivers/fix_java_run_fail.py)); (4) **fix a `native-image` runtime failure** raised by a version bump ([`fix_ni_run.py`](../../forge/ai_workflows/drivers/fix_ni_run.py)); (5) **improve dynamic-access coverage** of already-supported libraries by targeting uncovered call sites; (6) **post-generation repair** of the metadata produced by a previous run ([`post_generation_fix.py`](../../forge/ai_workflows/core/post_generation_fix.py), [`metadata_fix.py`](../../forge/ai_workflows/core/metadata_fix.py)). Each task runs Gradle tasks against a worktree of this repo, appends a schema-validated metrics record, and — when invoked through [`forge/git_scripts/publish_*.py`](../../forge/git_scripts/) — pushes a verified branch that trusted GitHub Actions turn into a PR for human review. See [forge/docs/functional-spec/functional-spec.md](../../forge/docs/functional-spec/functional-spec.md). |
+| **Reviewer / Maintainer** of this repo | Sign off on PRs after automated checks have enforced licensing, security, and metadata quality rules. | Forge audits its own pull requests against the contribution contract before the push (§forge/FS-local-branch-review) and reviews them after it, approving and arming auto-merge on a green head or ending in a fix, a rerun, or an issue (§forge/FS-published-pr-review); CI runs the gates. The reviewer applies the [REVIEWING.md](../REVIEWING.md) checklist to everything else and to what Forge hands over. |
+| **Repository automation (Forge)** | Generate or repair metadata using LLM-driven pipelines. | Per issue, one run of the `forge-metadata` Rhei template ([workflow pipeline](../../forge/docs/architecture/workflow-pipeline.md)) adds or repairs the library version in a dedicated worktree, covers its dynamic-access call sites with generated tests, proves the metadata on Native Image, audits the result against the contribution contract, appends a schema-validated metrics record, and pushes a verified branch that trusted GitHub Actions turn into a PR for human review. See [forge/docs/functional-spec/functional-spec.md](../../forge/docs/functional-spec/functional-spec.md). |
 
 ## 3. Hard Constraints
 
@@ -33,7 +33,7 @@ Two properties make this achievable: the reachability-metadata schema is itself 
 - **No build-time-initialization tweaks.** Metadata bundles must not ship `native-image.properties` or any other directive that moves class `<clinit>` execution into the image builder. Build-time initialization captures state from a non-user environment into the image and breaks additivity. Every library is runtime-initialized by default.
 - **No library patching.** No substitutions, bytecode rewrites, or shaded forks of upstream libraries. Patching ships a different version than the one the user resolved through Maven Central, is invisible at the dependency-resolution layer, and is unstable across upstream releases.
 - **No `Feature` classes.** Metadata bundles must not ship `org.graalvm.nativeimage.hosted.Feature` implementations or any other artifact that runs arbitrary Java inside the image builder. `Feature`s are a security concern (full filesystem / network / reflective access at build time) and break additivity because their effect is whatever code the author wrote.
-- **No untested metadata.** Metadata that has not passed the test gates defined in [§5.2 Tests](#52-tests) and [§5.3 CI gates](#53-ci-gates) is not published from this repository, regardless of provenance (human or Forge).
+- **No untested metadata.** Metadata that has not passed the test gates defined in [§FS-repository-functional-spec.5.2 Tests](#52-tests) and [§FS-repository-functional-spec.5.3 CI gates](#53-ci-gates) is not published from this repository, regardless of provenance (human or Forge).
 
 These constraints apply uniformly to human-authored PRs and to Forge output, and are enforced by `checkMetadataFiles` plus the reviewer skills.
 
@@ -46,7 +46,7 @@ These constraints apply uniformly to human-authored PRs and to Forge output, and
 - A repository-level `metadata/library-and-framework-list.json` enumerating every supported library, with `test_level` ∈ `{untested, community-tested, fully-tested}`.
 - A `stats/<groupId>/<artifactId>/<metadata-version>/` mirror of per-version metrics — `stats.json` (dynamic-access call sites, coverage, lines of code, dependency information) produced by the harness, alongside the schema-validated `execution-metrics.json` each Forge run records.
 
-The metadata directory and its index/list/schema contracts are specified in §FS-metadata. The derived `stats/` metrics are not consumed by native-build-tools; what each entry holds and how a run produces it are specified in the Forge spec (§forge/FS-forge-run-metrics), and the dashboard built from them is §4.5.
+The metadata directory and its index/list/schema contracts are specified in §FS-metadata. The derived `stats/` metrics are not consumed by native-build-tools; what each entry holds and how a run produces it are specified in the Forge spec (§forge/FS-forge-run-metrics), and the dashboard built from them is §FS-repository-functional-spec.4.5.
 
 ### 4.2 Test harness
 §AR-test-harness
@@ -68,11 +68,15 @@ GitHub Actions, configured by [`ci.json`](../../ci.json) as the single source of
 - Schedule-driven: full metadata sweep every three days to prevent incomplete or breaking metadata from shipping in releases, opted-in new-library-version compatibility (daily), Docker image vulnerability scans, scheduled release every Monday, scheduled coverage publication.
 - Event-driven snapshot publication: every push to `master` may refresh the floating `SNAPSHOT` release when metadata changed since the previous `SNAPSHOT` tag.
 
+Shared test-support changes run their unit regressions in the PR gate even when
+no affected library coordinate is found. A failure in those regressions fails
+the infrastructure gate.
+
 CI must pass before any merge, and is the authoritative gate — local runs are best-effort.
 
 ### 4.4 Releases
 
-Every Monday the `create-scheduled-release` workflow packages metadata into the next numbered release if it has changed (§AR-create-scheduled-release). The release is deliberately not gated on the periodic `test-all-metadata` sweep: merged metadata is already gated per-PR (§5.3), and the sweep exercises bleeding-edge JDK and native-image configurations whose failures must not stall the release cadence. Numbered releases consider only semantic version tags when computing the previous version tag, so floating snapshot tags such as `SNAPSHOT` cannot affect the permanent release cadence.
+Every Monday the `create-scheduled-release` workflow packages metadata into the next numbered release if it has changed (§AR-create-scheduled-release). The release is deliberately not gated on the periodic `test-all-metadata` sweep: merged metadata is already gated per-PR (§FS-repository-functional-spec.5.3), and the sweep exercises bleeding-edge JDK and native-image configurations whose failures must not stall the release cadence. Numbered releases consider only semantic version tags when computing the previous version tag, so floating snapshot tags such as `SNAPSHOT` cannot affect the permanent release cadence.
 
 The `create-snapshot-release` workflow refreshes a floating `SNAPSHOT` GitHub Release on the `SNAPSHOT` tag after `master` pushes when metadata changed since the previous `SNAPSHOT` tag, or since the latest numbered release when bootstrapping (§AR-create-snapshot-release). It packages the repository with version `SNAPSHOT`, replaces the previous snapshot release/tag, and provides a continuously updated snapshot-style metadata bundle between numbered releases without taking GitHub's Latest marker from the newest numbered release. The packaged artifacts are what the GraalVM Gradle/Maven plugins consume.
 
@@ -105,7 +109,7 @@ The `forge/` toolkit composes LLM agents (Aider, Codex, Pi) with deterministic G
 
 Each Forge run records per-library metrics under `stats/<group>/<artifact>/<version>/execution-metrics.json` and, when invoked through a publication script or the benchmark result publisher, pushes a verified branch that trusted GitHub Actions turn into a PR ready for review. See [forge/README.md](../../forge/README.md) and [forge/docs/functional-spec/functional-spec.md](../../forge/docs/functional-spec/functional-spec.md).
 
-#### GitHub label contract
+#### 4.6.1 GitHub label contract
 
 GitHub labels are part of the public triage surface for issues and PRs. Pipeline labels are exact and case-sensitive.
 
@@ -131,8 +135,11 @@ GitHub labels are part of the public triage surface for issues and PRs. Pipeline
 | `rhei` | PR | PR was produced by a Rhei workflow, including compact code coverage benchmark results. |
 | `high-priority` | Issue | Highest work-queue urgency marker. Compatibility automation adds it to failed updates for artifacts whose latest index entry sets `high-priority: true`, and Forge processes it before `priority` and regular issues in the same pipeline batch. |
 | `chunked-dynamic-access` | Issue | Forge split dynamic-access generation for this issue into class-aligned chunks because the uncovered class count exceeded the configured threshold. Normal project status controls whether Forge may claim the next chunk. |
-| `human-intervention` | Issue / PR | Automation could not safely complete the work without manual follow-up, or automated PR review requested changes. |
-| `human-intervention-fixed` | PR | Manual follow-up has fixed a PR previously requiring intervention; review automation may approve and merge it after merge gates pass. |
+| `human-intervention` | Issue / PR | Automation could not safely complete the work without manual follow-up, or Forge's review of the PR found a cause it could not fix and filed its own issue. |
+| `human-intervention-fixed` | PR | Manual follow-up has fixed a PR previously requiring intervention; Forge's review takes it up again and may approve and merge it after merge gates pass. |
+| `graalvm-bug` | Issue / PR | Blocked on a GraalVM / Native Image defect; the item links its `oracle/graal` issue and its `GR-<n>` ticket. The label alone holds the item out of automation until a maintainer releases it once the fix reaches CI's GraalVM or a workaround citing the ticket lands (§FS-graalvm-blocked-work). |
+| `in-review` | PR | A review agent holds the PR — Forge's review (§forge/FS-published-pr-review.3) or the real-use review (§real-use-tests/FS-real-use-test-generation.4); a label older than three hours is stale and may be taken over. |
+| `reviewed` | PR | Forge's review reached a terminal outcome — approved with auto-merge armed, or an issue filed with `human-intervention` — and does not review the PR again until `human-intervention-fixed` is added (§forge/FS-published-pr-review.5). |
 
 ### 4.7 Consumption by native-build-tools
 
@@ -159,7 +166,7 @@ sequenceDiagram
     NI-->>App: native image with reflection / JNI /<br/>resources / serialization / proxies registered
 ```
 
-#### Interface contract
+#### 4.7.1 Interface contract
 
 native-build-tools consumes this repository through exactly four observable elements. Changes to any of them are breaking changes for plugin users.
 
@@ -214,16 +221,16 @@ flowchart TD
 
 Auxiliary contracts: `requires` triggers the plugin to also load metadata for the listed `group:artifact` pair; `override: true` instructs the plugin to suppress any built-in metadata that ships inside `native-image` itself for the matched versions.
 
-All four elements are versioned through the schema `$id` URLs and the GitHub Release tag. Newer plugins keep reading older repository releases, and older plugins keep reading newer **minor and patch** schema versions, which only add optional fields or non-plugin formats. A **major** schema bump (e.g. `reachability-metadata` 1.2.0 → 2.0.0, or `metadata-library-index` 2.x → 3.0.0) represents a change native-build-tools must adopt and is released together with a coordinated plugin update — it is not something older plugins absorb. Schema fidelity (§6), the weekly numbered release cadence, and the floating `SNAPSHOT` release (§4.4) keep this contract live.
+All four elements are versioned through the schema `$id` URLs and the GitHub Release tag. Newer plugins keep reading older repository releases, and older plugins keep reading newer **minor and patch** schema versions, which only add optional fields or non-plugin formats. A **major** schema bump (e.g. `reachability-metadata` 1.2.0 → 2.0.0, or `metadata-library-index` 2.x → 3.0.0) represents a change native-build-tools must adopt and is released together with a coordinated plugin update — it is not something older plugins absorb. Schema fidelity (§FS-repository-functional-spec.6), the weekly numbered release cadence, and the floating `SNAPSHOT` release (§FS-repository-functional-spec.4.4) keep this contract live.
 
 ## 5. Repository Requirements
 
 ### 5.1 Metadata content
 
 - **Metadata-only bundles.** Metadata files contain only JSON entries described by GraalVM's manual-configuration reference. Native-image properties (`native-image.properties`) and other build-time tweaks are forbidden — by default every library is runtime-initialized.
-- **Conditional registration.** Every metadata entry must use [Conditional Configuration](https://www.graalvm.org/latest/reference-manual/native-image/metadata/#specifying-reflection-metadata-in-json): a `condition` whose only key is `typeReached`, so registration is gated on actual reachability. `typeReached` is the sole condition form the vendored schema accepts; the older `typeReachable` is not valid and is rejected by `checkMetadataFiles`.
+- **Conditional registration.** Every metadata entry must use [Conditional Configuration](https://www.graalvm.org/latest/reference-manual/native-image/metadata/#specifying-reflection-metadata-in-json): a `condition` whose only key is `typeReached`, so registration is gated on actual reachability. `typeReached` is the sole condition form the vendored schema accepts; the older `typeReachable` is not valid and is rejected by `checkMetadataFiles`. A type counts as reached when its initialization starts, before the static initializers of its superclasses run, so a library class that extends a JDK class is a valid condition for an access the JDK superclass's initializer makes while the library class is initialized, though no frame of the library class is on the stack then.
 - **Allowed-package conditions.** Every metadata entry's `typeReached` condition must reference a class inside the artifact's `allowed-packages`.
-- **No test-only shipped entries.** A metadata entry is test-only when the type it describes belongs to a package from the test suite; such entries must not ship. A type from the library JAR or one of its dependencies is library metadata even when a test is what exercised it.
+- **No test-only shipped entries.** A metadata entry is test-only when the type it describes belongs to a package from the test suite; such entries must not ship. A type whose name embeds a test package of at least two segments at a package boundary after a prefix of its own, as `.<package>.`, is test-only too, such as Groovy's custom-metaclass lookup `groovy.runtime.metaclass.<test class>MetaClass` for a suite's own class; a single-segment package such as `h2` would also match library names like `org.h2.Driver`. A type from the library JAR or one of its dependencies is library metadata even when a test is what exercised it.
 - **Index coverage.** Each `metadata/<group>/<artifact>/` directory must include a valid `index.json` enumerating its metadata versions and tested library versions.
 - **Single latest entry.** Exactly one entry in a non-empty `index.json` must carry `latest: true`. If a library version is not in `tested-versions`, the harness selects an entry by matching the optional `default-for` regex.
 - **Dependency and test-only split.** Metadata can declare dependencies on other artifacts via `requires`. Metadata needed only by the tests — entries whose type or `typeReached` names a test package, or whose resource is a test resource — must not ship to consumers; `splitTestOnlyMetadata` moves them out of the library's `reachability-metadata.json` into the test project's `src/test/resources/META-INF/native-image/reachability-metadata.json`, keeping the shipped metadata free of test-only types (§FS-metadata).
@@ -249,7 +256,7 @@ All four elements are versioned through the schema `$id` URLs and the GitHub Rel
 - **Spring AOT scope.** The Spring AOT smoke matrix runs only when `metadata/` changes affect a Spring AOT project.
 - **Compatibility budget.** `verify-new-library-version-compatibility` caps each scheduled run at a fixed library budget and at most 30 newer versions per library, expanding across the configured GraalVM JDK/OS combinations, and creates one aggregated GitHub issue per failed `(library, version)` pair.
 - **Docker tag sync.** Dependabot updates to `allowed-docker-images` trigger `sync-docker-tags.yml`, which back-commits the synchronized tags into the Dependabot PR.
-- **Full sweep.** `test-all-metadata` runs only on a weekly Sunday schedule or manual dispatch in the main repository, uses 85 batches, isolates failed batches down to concrete library versions, publishes result and failure-log artifacts, and fails affected matrix batches. It surfaces sweep regressions but does not gate the scheduled release (§4.4).
+- **Full sweep.** `test-all-metadata` runs only on a weekly Sunday schedule or manual dispatch in the main repository, uses 85 batches, isolates failed batches down to concrete library versions, publishes result and failure-log artifacts, and fails affected matrix batches. It surfaces sweep regressions but does not gate the scheduled release (§FS-repository-functional-spec.4.4).
 
 ### 5.4 Native-image modes
 
@@ -314,17 +321,17 @@ is new behavior.
 
 You almost never touch this repository directly. The `org.graalvm.buildtools`
 Gradle plugin or its Maven counterpart resolves the packaged metadata bundle for
-every dependency in your build and passes it to `native-image` (§4.7). Concretely:
+every dependency in your build and passes it to `native-image` (§FS-repository-functional-spec.4.7). Concretely:
 
 - **Build a native image.** Run your normal `nativeCompile` / `native:compile`.
-  native-build-tools downloads the latest released bundle (§4.4) and selects a
-  metadata version per dependency using the version-selection algorithm (§4.7).
-  Adding this repository to your build never changes how your code runs (§3).
+  native-build-tools downloads the latest released bundle (§FS-repository-functional-spec.4.4) and selects a
+  metadata version per dependency using the version-selection algorithm (§FS-repository-functional-spec.4.7).
+  Adding this repository to your build never changes how your code runs (§FS-repository-functional-spec.3).
 - **Check whether a library is supported.**
   `curl -sSL …/check-library-support.sh | bash -s "<group>:<artifact>:<version>"`,
   or browse the [libraries-and-frameworks page](https://www.graalvm.org/native-image/libraries-and-frameworks/),
   which is derived from `metadata/library-and-framework-list.json` (§FS-metadata).
-  The script checks the published `index.json` contract (§4.7): it reports exact
+  The script checks the published `index.json` contract (§FS-repository-functional-spec.4.7): it reports exact
   tested-version support when present, and it also reports when the artifact is
   already recorded as `not-for-native-image`.
 - **Request a missing library.** File a
@@ -336,7 +343,7 @@ every dependency in your build and passes it to `native-image` (§4.7). Concrete
 ### 8.2 Contributor — add or update metadata
 
 Work begins from an issue and normally stays inside the Forge-controlled
-automation path, not a hand-edited metadata file (§3, §5.2,
+automation path, not a hand-edited metadata file (§FS-repository-functional-spec.3, §FS-repository-functional-spec.5.2,
 §forge/GOAL-improve-automation-first). Contributors guide the process by filing
 or refining the issue, supplying reproduction details or custom instructions,
 running Forge workflows, and reviewing the generated PR evidence. When Forge
@@ -347,138 +354,42 @@ coordinate that exposed the gap (§forge/GOAL-improve-automation-first).
 
 Direct human edits to metadata or tests are reserved for high-priority work that
 the automation cannot safely resolve yet. Those edits are still bound by the
-same additivity constraints (§3), test requirements (§5.2), metadata rules
-(§5.1), and CI gates (§4.3, §AR-repository-ci) as Forge output. The usual local
+same additivity constraints (§FS-repository-functional-spec.3), test requirements (§FS-repository-functional-spec.5.2), metadata rules
+(§FS-repository-functional-spec.5.1), and CI gates (§FS-repository-functional-spec.4.3, §AR-repository-ci) as Forge output. The usual local
 verification is coordinate-scoped:
 `./gradlew pullAllowedDockerImages checkMetadataFiles test -Pcoordinates=<group:artifact:version>`.
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md) for the full walkthrough,
 [DEVELOPING.md](../DEVELOPING.md) for the complete task reference, and the Forge
-entry points in §8.4.
+entry points in §FS-repository-functional-spec.8.4.
 
 ### 8.3 Reviewer / maintainer — sign off
 
-Reviewers run the agent skills under [../skills/](../../skills/) against the
-[REVIEWING.md](../REVIEWING.md) checklist before the final human approval. CI
-enforces the same gates, so review is a judgment layer on top of automated
-checks, not a substitute for them.
+Reviewers apply the [REVIEWING.md](../REVIEWING.md) checklist before the final
+human approval and merge. Forge's pull requests arrive audited
+(§forge/FS-local-branch-review), and Forge reviews them itself once their CI
+has finished: it approves and arms auto-merge on a green head, and otherwise
+fixes, reruns, or files an issue and hands the pull request to a maintainer
+(§forge/FS-published-pr-review). CI enforces the same gates, so review is a
+judgment layer on top of automated checks, not a substitute for them.
 
 ### 8.4 Repository automation (Forge) — generate and repair
 
 Forge claims labeled issues from the queues that compatibility automation files
-(§9) and produces review-ready PRs by running the same harness tasks a human
-would (§4.6). Its own entry points, strategies, and contracts are documented in
+(§FS-library-version-update-automation.4) and produces review-ready PRs by running the same harness tasks a human
+would (§FS-repository-functional-spec.4.6). Its own entry points, strategies, and contracts are documented in
 its namespace (§forge/FS-forge-functional-spec); from this repository's side,
-Forge is just another contributor bound by every constraint in §3 and every gate
-in §5.3.
+Forge is just another contributor bound by every constraint in §FS-repository-functional-spec.3 and every gate
+in §FS-repository-functional-spec.5.3.
 
 ## 9. Library Version Compatibility Automation
 
-### FS-library-version-update-automation: Library version update automation
-§GOAL-broad-version-coverage §GOAL-fresh-metadata
+The scheduled loop that tests newer upstream versions of supported libraries,
+records the ones that pass and files an issue for each one that fails is a
+declaration of its own, §FS-library-version-update-automation, in
+[library-version-update-automation.md](library-version-update-automation.md).
 
-The repository must keep its tested-version coverage current as upstream
-libraries release new versions, without a human watching Maven Central. The
-[`verify-new-library-version-compatibility`](../../.github/workflows/verify-new-library-version-compatibility.yml)
-GitHub Actions workflow owns this loop. It runs on a schedule (daily)
-and on manual `workflow_dispatch`, and performs its mutating steps only on the
-canonical `oracle/graalvm-reachability-metadata` repository. Each run discovers
-newer upstream versions, tests every candidate across the supported environment
-matrix, records the versions that pass as a single bulk-update pull request, and
-files one tracking issue per version that fails. The failure issues are the
-entry point of the Forge repair queue (§forge/FS-forge-functional-spec,
-§forge/AR-forge-orchestration); the bulk-update PR is reviewed by the
-`review-library-bulk-update` skill. This section is the behavioral contract for
-that workflow; the run-size limits are stated in §FS-repository-functional-spec.5.3
-and the recording precondition in §FS-repository-functional-spec.5.2, and every
-label it applies is defined in the
-§4.6 GitHub label contract.
-
-#### 1. Discovery of newer versions
-
-`./gradlew fetchExistingLibrariesWithNewerVersions` lists every already-supported
-library whose unique `latest: true` index entry opts in with `auto-update: true`
-and whose newest upstream release is ahead of its highest tested version,
-emitting candidate versions newest-first. Libraries without the marker are
-discarded before Maven Central is queried. Before a candidate enters the run it
-is de-duplicated against open issues: a library whose newest candidate version
-already has an open `[Automation] … fails for <group:artifact:version>` issue is
-skipped, so a known-failing version is not re-tested every day.
-
-That de-duplication is suppression while an issue is open, not a decision. A
-version whose issue has been closed re-enters the run on the next day. The
-permanent exclusion is the artifact's `skipped-versions`, whose entries are
-removed from the candidate list before de-duplication and never re-enter it.
-The distinction matters because §FS-library-version-update-automation.2 stops a
-library at its first failing version: a version that cannot be supported and is
-not skipped both re-files its own issue indefinitely and blocks every later
-version of that library from ever being tested. Skip entries are written by the
-disposition in §FS-contribution-contract.5.4.
-
-`generateNewLibraryVersionCompatibilityMatrix` turns the surviving candidates
-into the CI test matrix, bounded by the per-run library budget and the
-≤ 30-newer-versions-per-library cap (§FS-repository-functional-spec.5.3). When
-candidates remain, the run creates a timestamped working branch
-`check-new-library-versions/<timestamp>` that later steps commit to.
-
-#### 2. Bulk compatibility testing
-
-A matrix job expands every candidate library across the configured GraalVM
-JDK/OS combinations and native-image modes (`ci.json`). For each cell,
-[`run-consecutive-tests.sh`](../../.github/workflows/scripts/run-consecutive-tests.sh)
-walks the candidate versions in ascending order and runs the full `test` lane
-per version. On failure it bisects the failing stage in order —
-`compileTestJava` (javac), `javaTest` (JVM run), `nativeTestCompile`
-(native-image build), then `test` again (native-image run, retried) — to
-classify the failure, records the first failing version, and stops walking that
-library (versions are validated consecutively, so a break in compatibility ends
-the chain). Each cell reports the versions that passed plus, if any, the first
-failure with its stage, failing version, reproducer command, runner-log URL, and
-a bounded log tail.
-
-#### 3. Recording newly supported versions
-
-Results from all matrix cells are aggregated. A candidate version counts as
-supported only when it passed in **every** required environment
-(§FS-repository-functional-spec.5.2); the supported set is the intersection
-across cells. For each newly supported version the workflow runs
-`./gradlew addTestedVersion -Pcoordinates=<group:artifact:version> --lastSupportedVersion=<previous>`,
-which appends the version to the artifact's `index.json` and refreshes the
-mirrored `stats/` and shared test sources. The updates are committed to the
-working branch (staging only `metadata`, `stats`, and `tests/src`) under a
-fetch-rebase-retry loop so concurrent scheduled runs do not clobber each other.
-When the branch carries changes, the workflow opens one pull request labeled
-`library-bulk-update` (reviewers `kimeta`, `vjovanov`, `jormundur00`; assignee
-`vjovanov`) summarizing the added tested versions per library. This PR records
-already-tested upstream versions and requires no metadata repair, which is what
-distinguishes `library-bulk-update` from the per-version repair PRs.
-
-#### 4. Opening failure tickets
-
-For every `(library, failing version)` pair the workflow files one aggregated
-GitHub issue. The title is `[Automation] <primary failure stage> fails for
-<group:artifact:version>` and the labels are `library-unsupported-version` plus
-the stage-specific `fails-*` label — `fails-javac-compile`, `fails-java-run`,
-`fails-native-image-build`, or `fails-native-image-run` — derived from the stage
-that `run-consecutive-tests.sh` isolated. When the library's unique
-`latest: true` index entry also sets `high-priority: true`, the issue additionally
-receives the `high-priority` label. `fails-native-image-build` issues are
-assigned to a maintainer for follow-up; the other three are the queue that Forge
-claims and resolves into `fixes-*` repair PRs. The body collects one section per
-failing environment (OS, JDK, native-image mode, reproducer command, runner-log
-URL, and the log tail), proportionally truncated to stay within GitHub's issue
-size limit. Issue creation is idempotent: a pair that already has a matching open
-`[Automation] … fails for …` issue is skipped, and a pair that the latest
-`origin/master` already supports is treated as a stale failure and skipped.
-
-#### 5. Stale-issue hygiene
-
-After recording results, the workflow closes superseded automation issues. When
-a full release of a base version is now handled, older pre-release issues
-(`alpha`, `beta`, `rc`, milestone, etc.) for the same library are closed as
-`not planned`, so the queue reflects only versions that still need attention.
-
-## References
+## 10. References
 
 - [README.md](../../README.md) — quick lookup, contributing entry points.
 - [CONTRIBUTING.md](../CONTRIBUTING.md) — how to add or update metadata.

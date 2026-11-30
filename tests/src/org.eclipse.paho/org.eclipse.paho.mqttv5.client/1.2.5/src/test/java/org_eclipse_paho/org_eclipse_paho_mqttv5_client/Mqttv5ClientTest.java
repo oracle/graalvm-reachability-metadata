@@ -43,7 +43,7 @@ public class Mqttv5ClientTest {
     @BeforeAll
     void beforeAll() throws IOException, MqttException {
         System.out.println("Starting MQTT broker ...");
-        process = new ProcessBuilder("docker", "run", "--rm", "-p", "1883:1883", "eclipse-mosquitto:2.0.22", "mosquitto", "-c", "/mosquitto-no-auth.conf")
+        process = new ProcessBuilder("docker", "run", "--rm", "-p", "1883:1883", "eclipse-mosquitto:2.0.23", "mosquitto", "-c", "/mosquitto-no-auth.conf")
                 .inheritIO()
                 .start();
 
@@ -69,8 +69,6 @@ public class Mqttv5ClientTest {
         }
     }
 
-    // not using Awaitility library because of `com.oracle.svm.core.jdk.UnsupportedFeatureError: ThreadMXBean methods` issue
-    // which happens if a condition is not fulfilled when a test is running in a native image
     private void waitUntil(Callable<Boolean> conditionEvaluator, int timeoutSeconds, int sleepTimeSeconds) {
         Exception lastException = null;
 

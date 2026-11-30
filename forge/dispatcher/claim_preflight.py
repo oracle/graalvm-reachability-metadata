@@ -23,11 +23,13 @@ from dispatcher.config import (
     ISSUE_CLAIM_CACHE_REASON_ASSIGNED,
     ISSUE_CLAIM_CACHE_REASON_BLOCKED,
     ISSUE_CLAIM_CACHE_REASON_CLOSED,
+    ISSUE_CLAIM_CACHE_REASON_GRAALVM_BUG,
     ISSUE_CLAIM_CACHE_REASON_HUMAN_INTERVENTION,
     ISSUE_CLAIM_CACHE_REASON_IN_PROGRESS,
     ISSUE_CLAIM_CACHE_REASON_MISSING_PROJECT_ITEM,
     ISSUE_CLAIM_CACHE_REASON_NON_TODO,
     ISSUE_CLAIM_CACHE_REASON_NOT_FOR_NATIVE_IMAGE,
+    LABEL_GRAALVM_BUG,
     LABEL_HUMAN_INTERVENTION,
     LABEL_NOT_FOR_NATIVE_IMAGE,
     PROJECT_NUMBER,
@@ -55,7 +57,6 @@ from dispatcher.issue_queue import (
     get_issue_payload_assignees,
     is_assigned_only_to_authenticated_user,
     issue_has_label,
-    issue_is_resumable,
 )
 from dispatcher.project_board import get_item_status, get_project_item_state, set_item_status
 from dispatcher.records import (
@@ -231,7 +232,7 @@ def get_issue_claim_cache_observation_from_payload(
     issue_number = issue.get("number")
     if not isinstance(issue_number, int):
         return None
-    if issue_has_label(issue, LABEL_HUMAN_INTERVENTION) and not issue_is_resumable(issue):
+    if issue_has_label(issue, LABEL_HUMAN_INTERVENTION):
         return IssueClaimCacheObservation(
             issue_number=issue_number,
             reason=ISSUE_CLAIM_CACHE_REASON_HUMAN_INTERVENTION,
@@ -240,6 +241,12 @@ def get_issue_claim_cache_observation_from_payload(
         return IssueClaimCacheObservation(
             issue_number=issue_number,
             reason=ISSUE_CLAIM_CACHE_REASON_NOT_FOR_NATIVE_IMAGE,
+        )
+    # Not lifted by `resumable` or the blocked-issue override. §FS-forge-run-requirements.2.1
+    if issue_has_label(issue, LABEL_GRAALVM_BUG):
+        return IssueClaimCacheObservation(
+            issue_number=issue_number,
+            reason=ISSUE_CLAIM_CACHE_REASON_GRAALVM_BUG,
         )
     payload_assignees = get_issue_payload_assignees(issue)
     if payload_assignees and not is_assigned_only_to_authenticated_user(payload_assignees, authenticated_user):
@@ -340,6 +347,8 @@ def format_cached_issue_claim_skip(cached_skip: CachedIssueClaimSkip) -> str:
         return f"recently cached with label '{LABEL_HUMAN_INTERVENTION}'"
     if cached_skip.reason == ISSUE_CLAIM_CACHE_REASON_NOT_FOR_NATIVE_IMAGE:
         return f"recently cached with label '{LABEL_NOT_FOR_NATIVE_IMAGE}'"
+    if cached_skip.reason == ISSUE_CLAIM_CACHE_REASON_GRAALVM_BUG:
+        return f"recently cached with label '{LABEL_GRAALVM_BUG}', blocked on a GraalVM defect"
     if cached_skip.reason == ISSUE_CLAIM_CACHE_REASON_BLOCKED:
         blockers_text = ", ".join(f"#{blocker}" for blocker in cached_skip.open_blockers)
         return f"recently cached as blocked by open issue(s) {blockers_text}"
@@ -428,9 +437,11 @@ def get_issue_claim_preflights(
 
 def issue_needs_claim_preflight(issue: dict, authenticated_user: str | None = None) -> bool:
     """Return True when an issue needs GraphQL preflight before claim attempts."""
-    if issue_has_label(issue, LABEL_HUMAN_INTERVENTION) and not issue_is_resumable(issue):
+    if issue_has_label(issue, LABEL_HUMAN_INTERVENTION):
         return False
     if issue_has_label(issue, LABEL_NOT_FOR_NATIVE_IMAGE):
+        return False
+    if issue_has_label(issue, LABEL_GRAALVM_BUG):  # §FS-forge-run-requirements.2.1
         return False
     payload_assignees = get_issue_payload_assignees(issue)
     if payload_assignees and not is_assigned_only_to_authenticated_user(payload_assignees, authenticated_user):
@@ -477,15 +488,9 @@ def should_skip_issue_from_preflight(
         and cached_skip.reason == ISSUE_CLAIM_CACHE_REASON_IN_PROGRESS
         and issue_has_label(issue, LABEL_CHUNKED_DYNAMIC_ACCESS)
     )
-    cached_human_intervention_now_resumable = (
-        cached_skip is not None
-        and cached_skip.reason == ISSUE_CLAIM_CACHE_REASON_HUMAN_INTERVENTION
-        and issue_is_resumable(issue)
-    )
     if (
             cached_skip is not None
             and not cached_chunked_issue_in_progress
-            and not cached_human_intervention_now_resumable
             and cached_skip_blocks_authenticated_user(cached_skip, authenticated_user, take_blocked_issues)
     ):
         return True

@@ -28,7 +28,10 @@ from pathlib import Path
 
 from ai_workflows.agents.agent_runtime import analysis_agent_run, get_analysis_agent
 from git_scripts.common_git import run_git_transport
+from utility_scripts.docker_image_gate import (blamed_images, concurrent_pull_warning, docker_images, issue_list,
+                                              other_live_runs)
 from utility_scripts.gradle_environment import gradle_command_environment
+from utility_scripts.host_graalvm_checks import graalvm_home_variable
 from utility_scripts.metadata_index import resolve_test_version
 from utility_scripts.metrics_writer import PENDING_METRICS_FILENAME, read_pending_metrics, write_pending_metrics
 from utility_scripts.stage_logger import log_stage
@@ -48,7 +51,10 @@ NO_SUDO_FAILURE_MESSAGE = "ERROR: Local CI verification runs must not invoke sud
 UNEXPECTED_DOCKER_IMAGE_FAILURE_MESSAGE = (
     "ERROR: Local CI verification detected Docker images created during the no-network-equivalent test gate."
 )
-DOCKER_IMAGE_LIST_COMMAND = ["docker", "image", "ls", "--format", "{{.Repository}}:{{.Tag}} {{.ID}}"]
+CONSECUTIVE_TESTS_GATE = "run-consecutive-tests"
+# `run-consecutive-tests.sh` prints `FAILED[<stage>][<version>][<command>]` for the stage that failed.
+FAILED_STAGE = re.compile(r"^FAILED\[[^\]]*\]\[[^\]]*\]\[(?P<command>.*)\]\s*$", re.MULTILINE)
+JDK_VARIABLES = ("GRAALVM_HOME", "JAVA_HOME")
 
 
 @dataclass
@@ -149,19 +155,25 @@ def run_local_ci_verification(
         metrics_repo_path: str | None = None,
         max_fixup_attempts: int = MAX_FIXUP_ATTEMPTS,
         reproduce_full_ci: bool = False,
+        test_lanes: list[dict] | None = None,
+        issue_number: int | None = None,
 ) -> LocalCIVerificationResult:
     """Run local verification, fixing and retrying when possible.
 
     When `reproduce_full_ci` is set, the pre-publication gate additionally
     reproduces the per-PR CI surface locally — the whole changed-metadata native
     test matrix and the Spring AOT smoke tests — instead of leaving those to
-    repository CI (§FS-local-ci-equivalent-verification.2).
+    repository CI (§FS-local-ci-equivalent-verification.2). `test_lanes` are a
+    caller's own matrix entries, run after the cross-cutting checks
+    (§FS-local-ci-equivalent-verification.2.1). `issue_number` is the run's own issue, whose launcher lock
+    marks no other run (§FS-local-ci-equivalent-verification.2.2).
     """
     result = LocalCIVerificationResult(status="running", base_commit=base_commit)
     _log_local_ci(f"Starting local CI verification for {coordinates}")
     for attempt in range(max_fixup_attempts + 1):
         _log_local_ci(f"Verification attempt {attempt + 1}/{max_fixup_attempts + 1}", indent_level=1)
-        failed_command = _run_verification_once(repo_path, base_commit, result, reproduce_full_ci=reproduce_full_ci)
+        failed_command = _run_verification_once(repo_path, base_commit, result, reproduce_full_ci=reproduce_full_ci,
+                                                test_lanes=test_lanes, issue_number=issue_number)
         if failed_command is None:
             result.status = "success"
             result.final_commit = _git_stdout(repo_path, ["rev-parse", "HEAD"])
@@ -285,6 +297,8 @@ def _run_verification_once(
         base_commit: str,
         result: LocalCIVerificationResult,
         reproduce_full_ci: bool = False,
+        test_lanes: list[dict] | None = None,
+        issue_number: int | None = None,
 ) -> CommandRecord | None:
     # Pre-publication gate (§FS-local-ci-equivalent-verification.2): run only the
     # cross-cutting checks a single-library generation cannot settle on its own —
@@ -314,10 +328,12 @@ def _run_verification_once(
     # leaves to repository CI (§FS-local-ci-equivalent-verification.2): the whole
     # changed-metadata native test matrix and the Spring AOT smoke tests.
     if reproduce_full_ci:
-        failed = _run_full_ci_reproduction(repo_path, base_commit, changed_files, result)
+        failed = _run_full_ci_reproduction(repo_path, base_commit, changed_files, result, issue_number)
         if failed is not None:
             return failed
 
+    if test_lanes:
+        return _run_test_matrix_entries(repo_path, test_lanes, result, issue_number)
     return None
 
 
@@ -326,6 +342,7 @@ def _run_full_ci_reproduction(
         base_commit: str,
         changed_files: list[str],
         result: LocalCIVerificationResult,
+        issue_number: int | None = None,
 ) -> CommandRecord | None:
     """Reproduce the expensive per-PR CI surface locally: native matrix + Spring AOT."""
     _log_local_ci("Full CI reproduction: changed-metadata native test matrix and Spring AOT", indent_level=1)
@@ -342,7 +359,7 @@ def _run_full_ci_reproduction(
 
     test_entries = _matrix_entries(changed_metadata_matrix)
     _log_local_ci(f"Changed-metadata test matrix entries: {len(test_entries)}", indent_level=1)
-    failed = _run_test_matrix_entries(repo_path, test_entries, result)
+    failed = _run_test_matrix_entries(repo_path, test_entries, result, issue_number)
     if failed is not None:
         return failed
 
@@ -472,6 +489,18 @@ def _run_recorded_command(
         env: dict[str, str] | None = None,
         failure_output_pattern: str | None = None,
 ) -> CommandRecord | None:
+    return _run_command_with_output(repo_path, gate, command, result, env, failure_output_pattern)[0]
+
+
+def _run_command_with_output(
+        repo_path: str,
+        gate: str,
+        command: list[str],
+        result: LocalCIVerificationResult,
+        env: dict[str, str] | None = None,
+        failure_output_pattern: str | None = None,
+) -> tuple[CommandRecord | None, str]:
+    """Run and record one gate command: its failure record, `None` on a pass, and its whole output."""
     command_env = dict(os.environ)
     display_env = dict(env or {})
     command_env.update(display_env)
@@ -494,7 +523,7 @@ def _run_recorded_command(
         )
         result.commands.append(record)
         _log_local_ci(f"Gate {gate} failed before execution: sudo is not allowed", indent_level=1)
-        return record
+        return record, output
 
     with open(log_path, "w+", encoding="utf-8") as log_file:
         completed = subprocess.run(
@@ -530,9 +559,9 @@ def _run_recorded_command(
             f"Gate {gate} failed with exit code {returncode}; log: {displayed_log_path}",
             indent_level=1,
         )
-        return record
+        return record, output
     _log_local_ci(f"Gate {gate} passed; log: {displayed_log_path}", indent_level=1)
-    return None
+    return None, output
 
 
 def _remove_gradle_java_home_overrides(command_env: dict[str, str]) -> None:
@@ -774,6 +803,7 @@ def _run_test_matrix_entries(
         repo_path: str,
         entries: list[dict],
         result: LocalCIVerificationResult,
+        issue_number: int | None = None,
 ) -> CommandRecord | None:
     if not entries:
         _log_local_ci("Full metadata test matrix is empty", indent_level=1)
@@ -813,6 +843,8 @@ def _run_test_matrix_entries(
         if not coordinates or not isinstance(versions, list):
             continue
         version_text = ", ".join(str(version) for version in versions)
+        # Every entry runs; its JDK is a host requirement
+        # (§FS-local-ci-equivalent-verification.2.1).
         _log_local_ci(f"Running full metadata test matrix entry for {coordinates}: {version_text}", indent_level=1)
         env = _matrix_env(entry)
         failed = _run_recorded_command(
@@ -822,24 +854,40 @@ def _run_test_matrix_entries(
             result,
             env=env,
         )
-        if failed is not None:
-            return failed
-        failed = _run_recorded_command_without_new_docker_images(
-            repo_path,
-            "run-consecutive-tests",
-            [
-                "bash",
-                "./.github/workflows/scripts/run-consecutive-tests.sh",
-                coordinates,
-                json.dumps([str(version) for version in versions]),
-            ],
-            result,
-            env=env,
-            failure_output_pattern=r"^FAILED",
-        )
+        if failed is None:
+            failed = _run_recorded_command_without_new_docker_images(
+                repo_path,
+                CONSECUTIVE_TESTS_GATE,
+                [
+                    "bash",
+                    "./.github/workflows/scripts/run-consecutive-tests.sh",
+                    coordinates,
+                    json.dumps([str(version) for version in versions]),
+                ],
+                result,
+                env=env,
+                failure_output_pattern=r"^FAILED",
+                issue_number=issue_number,
+            )
         if failed is not None:
             return failed
     return None
+
+
+def reproduction_command(record: CommandRecord) -> str:
+    """The shell command that reruns exactly what `record` ran, with its environment.
+
+    A failed `run-consecutive-tests.sh` entry reruns only its failing stage, at
+    the version and native-image mode the script printed, under the entry's
+    JDK (§FS-local-ci-equivalent-verification.2.1).
+    """
+    stages = FAILED_STAGE.findall(record.output_excerpt) if record.gate == CONSECUTIVE_TESTS_GATE else []
+    if stages:
+        words = shlex.split(stages[-1])
+        jdk = [f"{name}={record.env[name]}" for name in JDK_VARIABLES if record.env.get(name)]
+        return shlex.join(["env", *jdk, *(words[1:] if words[0] == "env" else words)])
+    prefix = ["env", *(f"{name}={value}" for name, value in record.env.items())] if record.env else []
+    return shlex.join([*prefix, *record.command])
 
 
 def _run_spring_aot_matrix_entries(
@@ -1007,12 +1055,8 @@ def _spring_aot_env(entry: dict) -> dict[str, str]:
 def _graalvm_home_for_java_version(java_version: str) -> str | None:
     if not java_version:
         return None
-    if java_version == "25":
-        return _required_env("GRAALVM_HOME_25_0")
-    if java_version == "latest-ea":
-        return _required_env("GRAALVM_HOME_LATEST_EA")
-    env_name = "GRAALVM_HOME_" + re.sub(r"[^A-Za-z0-9]", "_", java_version).upper()
-    return _required_env(env_name)
+    return _required_env(graalvm_home_variable(java_version))
+
 
 
 def _required_env(name: str) -> str:
@@ -1029,66 +1073,47 @@ def _run_recorded_command_without_new_docker_images(
         result: LocalCIVerificationResult,
         env: dict[str, str] | None = None,
         failure_output_pattern: str | None = None,
+        issue_number: int | None = None,
 ) -> CommandRecord | None:
+    """Run a test command and fail it on a Docker image it pulled; while another Forge run is live, only an
+    image its own output names is its pull (§FS-local-ci-equivalent-verification.2.2)."""
     try:
-        before_images = _docker_image_ids(repo_path)
+        before_images = docker_images(repo_path)
     except RuntimeError as exc:
         output = f"ERROR: Cannot run local CI no-network-equivalent Docker validation. {exc}\n"
         return _record_synthetic_failure(repo_path, "docker-image-baseline", command, result, env, output)
+    other_runs: set[int] = other_live_runs(issue_number)
 
-    failed = _run_recorded_command(
-        repo_path,
-        gate,
-        command,
-        result,
-        env=env,
-        failure_output_pattern=failure_output_pattern,
-    )
+    failed, test_output = _run_command_with_output(repo_path, gate, command, result, env, failure_output_pattern)
     if failed is not None:
         return failed
 
     try:
-        after_images = _docker_image_ids(repo_path)
+        after_images = docker_images(repo_path)
     except RuntimeError as exc:
         output = f"ERROR: Cannot complete local CI no-network-equivalent Docker validation. {exc}\n"
         return _record_synthetic_failure(repo_path, "docker-image-after-test", command, result, env, output)
+    # A run live at either reading was live during the test run.
+    other_runs |= other_live_runs(issue_number)
 
     new_images = sorted(after_images - before_images)
-    if not new_images:
+    blamed = blamed_images(new_images, test_output, other_runs)
+    for image in new_images:
+        if image not in blamed:
+            _log_local_ci(concurrent_pull_warning(image, other_runs), indent_level=1)
+    if not blamed:
         return None
 
     output = "\n".join([
         UNEXPECTED_DOCKER_IMAGE_FAILURE_MESSAGE,
         "CI disables Docker networking after `pullAllowedDockerImages`; local verification must not pass by pulling images on demand.",
         "New Docker images:",
-        *[f"- {image}" for image in new_images],
+        *[f"- {image}" for image in blamed],
+        *([f"Other Forge runs were live ({issue_list(other_runs)}), but the test output names each image above."]
+          if other_runs else []),
         "",
     ])
     return _record_synthetic_failure(repo_path, "unexpected-docker-image-pull", command, result, env, output)
-
-
-def _docker_image_ids(repo_path: str) -> set[str]:
-    try:
-        completed = subprocess.run(
-            DOCKER_IMAGE_LIST_COMMAND,
-            cwd=repo_path,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            check=False,
-        )
-    except OSError as exc:
-        raise RuntimeError(str(exc)) from exc
-    if completed.returncode != 0:
-        output = (completed.stdout or "").strip()
-        details = f" Output: {output}" if output else ""
-        raise RuntimeError(f"Cannot list Docker images for local CI no-network-equivalent verification.{details}")
-    images: set[str] = set()
-    for line in completed.stdout.splitlines():
-        stripped = line.strip()
-        if stripped and not stripped.startswith("<none>:<none>"):
-            images.add(stripped)
-    return images
 
 
 def _record_synthetic_failure(

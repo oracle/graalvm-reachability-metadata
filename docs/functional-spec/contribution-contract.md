@@ -1,8 +1,8 @@
 # FS-contribution-contract: Test and metadata contribution contract
 
 A contribution is one test project plus the metadata it justifies, delivered as
-a single pull request. This contract defines what a reviewer — human or
-automated (§forge/FS-automated-pr-review) — may block on. It binds every
+a single pull request. This contract defines what a reviewer — a maintainer,
+or Forge's audit before the push (§forge/FS-local-branch-review) — may block on. It binds every
 contribution equally, whether a human wrote it or Forge generated it, so that
 each shipped metadata entry stays justified by a test that would fail without
 it (§GOAL-tested-metadata) and coverage grows without weakening what already
@@ -15,8 +15,8 @@ content is normative in §FS-repository-functional-spec.5.1. This contract does
 not restate those rules. It adds only what review needs on top of them: the
 strength of each rule, the contribution-shape limits that can be checked
 algorithmically, the coverage gates, the enumerated ways a contribution can
-cheat, and what a reviewer must do about each of them. Review skills and review
-automation implement this contract and must not contradict it.
+cheat, and what a reviewer must do about each of them. Review automation
+implements this contract and must not contradict it.
 
 ## 1. Rule strength
 
@@ -61,7 +61,7 @@ the backstop (§PRCPL-prefer-algorithmic).
   contribution. Build logic, workflows, other coordinates beyond the routed
   owner metadata below, and generated sources outside the target test
   directory do not belong in the contribution.
-- **Routed owner metadata.** When the ownership routing of §FS-metadata.2
+- **Routed owner metadata.** When the ownership routing of §FS-metadata.2.2
   relocates an entry into a dependency the repository already hosts, the
   contribution may also carry that owner's
   `metadata/<group>/<artifact>/<version>/reachability-metadata.json`, with
@@ -104,11 +104,15 @@ API surface.
 | --- | --- |
 | `library-new-request` | Dynamic-access coverage above 20% when the report has calls to cover. |
 | `library-update-request` | Coverage percentage does not drop at all against the previously supported version. |
-| `fixes-javac-fail`, `fixes-java-run-fail`, `fixes-native-image-run-fail` | Each overall or breakdown scope passes the repair comparison below. |
+| `fixes-javac-fail`, `fixes-java-run-fail`, `fixes-native-image-build-fail`, `fixes-native-image-run-fail` | Each overall or breakdown scope passes the repair comparison below. |
+
+The contributed version's dynamic-access figure is always measured: when its
+report build fails, the stats generation fails, so no gate judges a missing
+report.
 
 For the `fixes-*` labels, apply this ordered comparison independently to the
 overall dynamic-access report and every breakdown present in either version.
-Treat `N/A` on either side of a comparison as `0/0`: zero total calls and zero
+Treat a previous version's committed `N/A` as `0/0`: zero total calls and zero
 covered calls.
 
 1. A new scope with no calls passes because no comparable call surface remains.
@@ -222,7 +226,7 @@ A review is not finished when it has a verdict. Every review ends in exactly
 one disposition, chosen by the first case below that applies. The ladder exists
 because a generated contribution has no author waiting to answer a review: the
 automation that opened the pull request has moved on, so a finding left on it
-stalls the queue instead of resolving it (§forge/FS-automated-pr-review).
+stalls the queue instead of resolving it (§forge/FS-published-pr-review).
 Whoever reviews is the party that acts.
 
 The dispositions are approve, repair, close, and escalate. Approval means every

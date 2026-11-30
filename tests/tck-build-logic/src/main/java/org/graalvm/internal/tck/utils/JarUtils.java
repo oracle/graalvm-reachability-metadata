@@ -7,16 +7,25 @@
 package org.graalvm.internal.tck.utils;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.lang.classfile.ClassFile;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /**
  * Utilities for inspecting JAR files to derive package structures.
@@ -26,13 +35,97 @@ public abstract class JarUtils {
     private static final String CLASS_SUFFIX = ".class";
     private static final String MODULE_INFO = "module-info.class";
     private static final String META_INF_VERSIONS = "META-INF/versions/";
+    private static final Pattern VERSIONED_ENTRY = Pattern.compile("META-INF/versions/([1-9][0-9]{0,8})/(.+)");
+    private static final ClassFile CLASS_FILE = ClassFile.of();
 
     /**
-     * Returns whether a resolved artifact is the unclassified main JAR eligible
-     * for the coverage denominator. §AR-test-harness.8
+     * Returns whether a resolved artifact is the main JAR eligible for the coverage
+     * denominator: the unclassified one, or the one classified as the suffix by which
+     * the requested version names a published variant. §AR-test-harness.8
      */
-    public static boolean isUnclassifiedMainJar(String extension, String classifier) {
-        return "jar".equals(extension) && (classifier == null || classifier.isEmpty());
+    public static boolean isMainJar(String extension, String classifier, String requestedVersion, String resolvedVersion) {
+        if (!"jar".equals(extension)) {
+            return false;
+        }
+        if (classifier == null || classifier.isEmpty()) {
+            return true;
+        }
+        return requestedVersion.equals(resolvedVersion + "-" + classifier);
+    }
+
+    /// Extracts into `outputDir` the classes a JVM of release `runtimeMajor` loads from `jar`, one
+    /// file per class: the base classes, then each `META-INF/versions/<v>/` overlay with
+    /// `v <= runtimeMajor` in ascending order and its prefix stripped, so the newest one wins.
+    ///
+    /// A class loader finds a class only at its binary name, so an entry whose path, after any
+    /// overlay prefix, is not the name its class file declares is skipped. Such a copy under a
+    /// foreign prefix, like `jaxb-xjc`'s `1.0/com/sun/tools/xjc/ErrorReceiver.class`, would hand
+    /// JaCoCo two different classes of one name.
+    ///
+    /// Entries are read with `java.util.zip` and their timestamps are ignored, so a JAR stamped
+    /// before 1970, which Gradle's `zipTree` copy rejects, extracts like any other.
+    /// §AR-test-harness.8
+    public static void extractEffectiveClasses(Path jar, int runtimeMajor, Path outputDir) throws IOException {
+        Path root = outputDir.toAbsolutePath().normalize();
+        Files.createDirectories(root);
+        try (ZipFile zipFile = new ZipFile(jar.toFile())) {
+            Map<String, ZipEntry> baseClasses = new TreeMap<>();
+            Map<Integer, Map<String, ZipEntry>> overlays = new TreeMap<>();
+            Enumeration<? extends ZipEntry> entries = zipFile.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                if (entry.isDirectory() || !name.endsWith(CLASS_SUFFIX)) {
+                    continue;
+                }
+                if (!name.startsWith(META_INF_VERSIONS)) {
+                    if (!isMisplaced(zipFile, entry, name)) {
+                        baseClasses.put(name, entry);
+                    }
+                    continue;
+                }
+                Matcher versioned = VERSIONED_ENTRY.matcher(name);
+                if (!versioned.matches()) {
+                    continue;
+                }
+                int version = Integer.parseInt(versioned.group(1));
+                String path = versioned.group(2);
+                if (version <= runtimeMajor && !isMisplaced(zipFile, entry, path)) {
+                    overlays.computeIfAbsent(version, v -> new TreeMap<>()).put(path, entry);
+                }
+            }
+
+            Map<String, ZipEntry> effectiveClasses = new TreeMap<>(baseClasses);
+            overlays.values().forEach(effectiveClasses::putAll);
+            for (Map.Entry<String, ZipEntry> effectiveClass : effectiveClasses.entrySet()) {
+                Path target = root.resolve(effectiveClass.getKey()).normalize();
+                if (!target.startsWith(root)) {
+                    throw new IOException("Entry '" + effectiveClass.getValue().getName() + "' of " + jar
+                            + " resolves outside " + root);
+                }
+                Files.createDirectories(target.getParent());
+                try (InputStream input = zipFile.getInputStream(effectiveClass.getValue())) {
+                    Files.copy(input, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
+    }
+
+    /// Returns whether the class file of `entry` declares a binary name other than the one `path`
+    /// names. One the JDK cannot parse is not known to be misplaced, so it is extracted as before
+    /// and left for JaCoCo to judge, rather than silently dropped from the denominator.
+    private static boolean isMisplaced(ZipFile zipFile, ZipEntry entry, String path) throws IOException {
+        byte[] classFile;
+        try (InputStream input = zipFile.getInputStream(entry)) {
+            classFile = input.readAllBytes();
+        }
+        String binaryName;
+        try {
+            binaryName = CLASS_FILE.parse(classFile).thisClass().asInternalName();
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        return !path.equals(binaryName + CLASS_SUFFIX);
     }
 
     /**

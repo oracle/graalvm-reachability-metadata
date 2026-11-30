@@ -81,10 +81,37 @@
 - **Never cite under `tests/src`.** Checkstyle holds that suite to ASCII, so the
   `§` marker cannot appear in a test file.
 
-<!-- BEGIN GRUND MANAGED BLOCK -->
-## Grounding with grund (v7)
+## Publishing changes for a maintainer
 
-This project uses [`grund`](https://github.com/vjovanov/grund): every spec, goal, decision, and end-to-end test has a stable ID `<KIND>-<slug>[.<section>]` (`KIND ∈ {GRUND, GOAL, PRCPL, FS, AR}`), cited with the marker `§` — e.g. `<§>FS-user-login.3.1` (the `FS-user-login` here is a shape illustration, not a real ID in this repo, hence the `<§>` escape). Type `$$` in a grund-aware editor and it becomes `§`. Bare ID-shaped tokens are ignored — `[reference] strict = true` is set in `grund.toml`, so only `§`-prefixed citations are checked.
+Agents that work for a maintainer publish through the maintainer pull-request
+workflow (`.github/workflows/maintainer-open-pr.yml`), the way the implement
+queue does (§FS-maintainer-agent-queues.2). This covers supervising agents
+and every subagent they launch.
+
+- Push each change straight to `oracle/graalvm-reachability-metadata` on its
+  own branch: the maintainer's prefix from the `MAINTAINER_PR_BRANCHES`
+  repository variable plus a short kebab-case name without `/`. For example,
+  `vj/auto-<short-name>` for `vjovanov` and `mm/auto-<short-name>` for `kimeta`.
+  The branch must be at least one commit ahead of `master`.
+- Never run `gh pr create`. The workflow opens the pull request against
+  `master` as `graalvmbot` within a few minutes. The maintainer is then not
+  its author and stays eligible to approve it. Poll
+  `gh pr list --head <branch> --json number,url` until it appears.
+- The pull request starts with the template title `Auto PR: <short-name>` and a
+  placeholder body. Replace both with `gh pr edit <n> --title ... --body-file -`:
+  - a title that names the change;
+  - a body that states the problem first, then what changed and why, how it
+    was verified, and any `Fixes #<issue>`.
+
+  Keep the `## Commits` section and everything below it as the workflow wrote
+  them. Do not add an AI attribution footer.
+- Request a review from the maintainer you work for. Merge only after an
+  approval and green required checks, never with `--admin`.
+
+<!-- BEGIN GRUND MANAGED BLOCK -->
+## Grounding with grund (block v39)
+
+This project uses [`grund`](https://github.com/agent-grounds/grund): every spec, goal, decision, and end-to-end test has a stable ID `<KIND>-<slug>[.<section>]` (`KIND ∈ {GRUND, GOAL, PRCPL, FS, AR}`), cited with the marker `§` — e.g. `<§>FS-user-login.3.1`, where the ID is a shape illustration rather than a real one in this repo, which is what the `<§>` escape says. Type `$$` in a grund-aware editor and it becomes `§`. Bare ID-shaped tokens are ignored — `[reference] strict = true` is set in `grund.toml`, so only `§`-prefixed citations are checked.
 
 ### Grounding from a citation
 
@@ -95,7 +122,11 @@ A `§<ID>` is a pointer to a fact, not a file path. Resolve it with `grund` and 
 - `grund <ID> --full` — the entire body. Escalate to this when narrower reads aren't enough.
 - `grund <ID> --brief` — heading + first paragraph only.
 - `grund refs <ID>` — every site that cites the ID; add `--summary` for one line per file. Run before renaming or moving a declaration.
+  After the rename or move, edit the declaration and affected authored citation IDs, then run `grund fmt --write` from the config/project root or workspace root. When cross-reference emission applies, it re-derives generated Markdown link destinations and anchors; the root-scoped run also updates eligible section locks. Run `grund check` and `grund fmt --check`, then commit the lock changes. Locks are keyed by ID, so a file move alone does not rename one. fmt does not replace authored IDs, repair arbitrary URLs, or silently approve a protected section move; fix citations or leave a pointer for that move first. See [Maintaining declarations](https://github.com/agent-grounds/grund/blob/main/docs/user-facing/structure.md#maintaining-declarations).
 - `grund list` / `grund list --kind FS,AR` — discover IDs if you get lost
+- `grund list --unused` — the declarations nothing cites yet, in one call
+- `grund list --size=words --top 10` — find heavy leads and move detail into citable child points before reading them in full
+- `grund list --glob '<KIND>-*' --total` — count the coordinates a pattern selects; `grund show --batch --glob '<KIND>-*' --toc --format json` then reads each one's section map in the same scan, from `.result.sections[]` (`path`, `title`, `depth`). `*` matches within one component, `**` any number of whole components, and `{a,b}` either alternative. More recipes: [Querying grund](https://github.com/agent-grounds/grund/blob/main/docs/user-facing/querying.md).
 
 ### Project map
 
@@ -124,36 +155,38 @@ Do not create a namespace for a regular module or component that still belongs t
 
 ### Workspace members
 
-Cross-project citations use §alias/<ID>.
+Cross-project citations use §alias/<ID>, one alias segment per workspace level.
 
-- [`forge`](forge/AGENTS.md): Automation subproject that turns labeled issues into reviewed metadata pull requests
-- [`real-use-tests`](real-use-tests/AGENTS.md): Realistic library scenarios run on the JVM and Native Image against the shipped metadata
-- [`root`](AGENTS.md): Repository for shared GraalVM reachability metadata, tests, and release infrastructure
+- [`forge`](forge/): Automation subproject that turns labeled issues into reviewed metadata pull requests
+- [`graal`](graalvm-tickets/): Public snapshots of the GraalVM tickets that the repository's workarounds cite
+- [`real-use-tests`](real-use-tests/): Realistic library scenarios run on the JVM and Native Image against the shipped metadata
 
 ### Declarations and citations
 
-Declarations are heading lines `# FS-user-login: …` in markdown. In a code doc-comment (Rustdoc, Javadoc, JSDoc, Python docstring, Go `//`, …) drop the `#` — write `/// FS-user-login: …` directly. Numbered headings inside a declaration are citable sections: use depth-matching headings (`## 1. …`, `### 1.1 …`, etc.) so `§<ID>.1` / `§<ID>.1.1` resolve; mismatched heading depth is a `grund check` error. Plain headings or bold labels are fine for non-citable local structure. One doc-comment may declare multiple IDs (e.g. an `AR-` and an `FS-` on the same class) — each gets its own body. An inline source declaration is reachable from the configured kind home via a one-line stub: `# <ID>: [<path>](<path>)`.
+Declarations are heading lines `# <ID>: …` in markdown. In a code doc-comment (Rustdoc, Javadoc, JSDoc, Python docstring, Go `//`, …) drop the `#` — write `/// <ID>: …` directly. Numbered headings inside a declaration are citable sections: use depth-matching headings (`## 1. …`, `### 1.1 …`, etc.) so `§<ID>.1` / `§<ID>.1.1` resolve; mismatched heading depth is a `grund check` error. In a declaration body, Markdown or doc-comment, a heading may instead write only the component it adds and take the rest from the heading one level up: `### .1. Scope` under `## 3. Third` declares `§<ID>.3.1`, the one coordinate it is cited and reported by. After citing such a heading, run `grund fmt --write` so the section lock records it, and commit the lock. Every non-declaration heading inside a Markdown declaration body must carry a numbered or enabled named section path; file titles, headings that close the body, fenced examples, non-ATX text, and source doc-comments stay exempt, while bold labels remain the non-citable alternative. One doc-comment may declare multiple IDs (e.g. an `AR-` and an `FS-` on the same class) — each gets its own body. An inline source declaration is reachable from the configured kind home via a one-line stub: `# <ID>: [<path>](<path>)`.
 
 ### Rules
 
 - **Spec first.** For behavior or design changes, write or update the most-specific spec point before code.
 - **Cite as you write.** Place `§<ID>` at the point a claim or behavior is made — on the doc-comment for a whole behavior, inline beside the clause it enforces.
 - **Marker = live citation.** A `§`-prefixed token resolves and is checked wherever it appears — including inside Markdown backticks. To mention an ID without citing it, write `<§><ID>`, omit the marker, or use a fenced code block.
-- **Inline citation style.** Inline notes: ≤ 1 line preferred, hard cap 3 lines; ≤ 100 columns.
+- **Inline citation style.** Inline notes: ≤ 1 line preferred, hard cap 3 lines; ≤ 100 columns. A note is one comment block: a blank line splits it, an empty comment line does not. Doc-comments (`///`, `//!`, `/** */`, a docstring, a Go, Ruby, shell, SQL or Lisp comment right above a definition) are documentation, not notes: they are never measured, so cite in-sentence there.
 - **Always cite the most-specific point.**
 
 ### Citation directions
 
-- **GOAL** must cite GRUND.
-- **PRCPL** must cite GOAL.
-- **FS** should cite GOAL or FS.
-- **AR** must cite FS or GOAL.
-- **skills/** must cite FS; should cite AR.
-- **.github/workflows/** should cite FS or AR.
-- **.github/actions/** should cite FS or AR.
-- **.ephor/** must cite FS; should cite AR.
-- **code** (Build files and repository scripts outside a kind home) must cite FS; should cite AR.
-Unlisted kinds and pairs are fine.
+`must`/`never` are `grund check` errors; `should`/`avoid` are suggestions (`grund check --suggestions`).
+
+- Each **GOAL** declaration must cite GRUND.
+- Each **PRCPL** declaration must cite GOAL.
+- Each **FS** declaration should cite GOAL or FS.
+- Each **AR** declaration must cite FS or GOAL.
+- Each file in **skills/** that cites anything must cite FS; should cite AR. A file there that cites nothing is not checked; `require_grounding = true` on its `[[kinds]]` row makes it a finding.
+- Each file in **.github/workflows/** that cites anything should cite FS or AR. A file there that cites nothing is not checked; `require_grounding = true` on its `[[kinds]]` row makes it a finding.
+- Each file in **.github/actions/** that cites anything should cite FS or AR. A file there that cites nothing is not checked; `require_grounding = true` on its `[[kinds]]` row makes it a finding.
+- Each file in **.ephor/** that cites anything must cite FS; should cite AR. A file there that cites nothing is not checked; `require_grounding = true` on its `[[kinds]]` row makes it a finding.
+- Each source file outside the Project map (**code**: Build files and repository scripts outside a kind home) that cites anything must cite FS; should cite AR.
+Anything not listed above is allowed.
 
 ### Clickable citations
 
@@ -182,6 +215,21 @@ is the only place the workspace alias table is in scope.
 realistic library scenarios that run against the shipped metadata without
 changing it. Cite its facts from repository docs as `§real-use-tests/<ID>` —
 for example `§real-use-tests/FS-real-use-tests`.
+
+`graal` is a third member, in [graalvm-tickets/](graalvm-tickets/AGENTS.md),
+whose only kind is `GR`: public snapshots of the GraalVM tickets that
+workarounds cite (§PRCPL-graalvm-workaround-tickets). A ticket is GraalVM's
+fact, not this repository's, so it keeps its Jira ID in a namespace of its
+own; grund would also refuse `GR` beside `GRUND`, since no citable kind may be
+a prefix of another. Cite a ticket as `<§>graal/GR-<number>` from every
+namespace; under `tests/src` and `real-use-tests/src`, where the marker cannot
+appear, name the bare `GR-<number>`. Never write a snapshot by hand:
+`grund fetch graal/GR-<number>` from the repository root writes it through
+`graalvm-tickets/fetch-graalvm-ticket.py`, which needs Oracle's `gdev-cli` with
+access to the GraalVM Jira. CI never fetches: `grund check` fails a `GR`
+citation that has no committed snapshot, and the gate fails a bare one in a
+test-source comment likewise. Delete a snapshot in the change that removes the
+last workaround citing it.
 
 ### Additional rules
 
@@ -220,6 +268,69 @@ for example `§real-use-tests/FS-real-use-tests`.
   suites state what the shipped metadata and its tests must be — and the file,
   not the prefix, tells you which component it belongs to. Find a declaration
   with `grund list` or the folder's `README.md` index, not by its prefix.
+
+## Work blocked on GraalVM
+
+An issue or pull request stuck on a GraalVM or Native Image defect carries
+`graalvm-bug` and links the `oracle/graal` issue and the `GR-<n>` ticket
+(§FS-graalvm-blocked-work.1). The primary error decides whether GraalVM is at
+fault: a `HostedError` reported only as `Suppressed:`, such as
+oracle/graal#14823's "Reflection metadata cannot be queried before analysis is
+complete", comes with every failed build and is not the cause.
+
+When a Forge run you run or monitor labels an issue `human-intervention` and its
+comment shows a GraalVM signal, take it to a ticket yourself:
+
+1. Check the primary error against the two signals of §FS-graalvm-blocked-work.1;
+   stop if neither holds.
+2. Search `oracle/graal` issues for the same defect. If one exists, comment on
+   it with this case: the library, the error, and the GraalVM version the run
+   failed on. Then go to step 4.
+3. Otherwise reproduce the failure on the latest GraalVM GA and EA the host gate
+   uses. If it fails on either, file an `oracle/graal` issue with the error, the
+   versions it fails and passes on, and the steps that reproduce it. If it
+   passes on both, file nothing and say so on the Forge issue.
+4. Label the Forge issue `graalvm-bug` and declare it in one comment that opens
+   with both tickets, as in `This is blocked on a GraalVM defect:
+   oracle/graal#<n> (GR-<n>).`, then gives the error, the versions, and the
+   steps that reproduce it.
+
+An agent that cannot file the ticket labels the item `human-intervention` and
+quotes the evidence instead. A workaround cites the ticket, so it can be
+removed once the fix reaches CI's GraalVM (§FS-graalvm-blocked-work.3).
+
+## Reviewing hand-authored maintainer PRs
+
+A maintainer branch can carry hand-authored commits even though `graalvmbot`
+opens the pull request (see Publishing changes for a maintainer, above) —
+`vjovanov`'s queue mixes these with Forge-generated ones. A PR titled
+`[GenAI] Add support for ...` or `[GenAI] Test fix for ...` is Forge's own
+templated output and already covered by its automated review; skip it.
+Everything else on that account is written by hand and needs a real review.
+
+Review these with one subagent per PR, fanned out in parallel, each checking:
+
+- **Soundness.** The stated problem is real, the diff matches the claim,
+  every cited `§` point resolves and actually supports the claim, and tests
+  are substantive rather than restating the change they are meant to prove.
+- **Proportionality.** The change stays inside the bug's actual scope; it
+  never narrows a general spec point to carve out one edge case.
+- **A GraalVM defect must go through the hold, not around it.** A new
+  `--initialize-at-build-time`-style flag must be justified by real library
+  behavior. Citing a GraalVM ticket in its justification is only a legitimate
+  release path when the underlying defect was actually labeled `graalvm-bug`
+  and held (§FS-graalvm-blocked-work.3) — not used as an uncatalogued
+  workaround for a defect nobody filed.
+- **Root cause over symptom.** A PR that patches around a named,
+  already-filed infra or Forge bug must say so explicitly; prefer the fix
+  landing in the infra itself over repeating the workaround in each PR.
+
+A review verdict is not a merge. Approve a sound PR with a real
+`gh pr review --approve` — arming auto-merge alone leaves `reviewDecision:
+REVIEW_REQUIRED` under branch protection and nothing lands. Comment on an
+unsound PR naming the concern and suggesting the author close it; never close
+another author's PR directly. Re-review a PR only once its content has
+changed since the last pass.
 
 <!-- BEGIN FISSILE MANAGED BLOCK -->
 ## Keeping Files Small With fissile (v3)

@@ -17,7 +17,7 @@ the local Forge process receives the publisher App credentials.
 Chunked dynamic-access runs identify each part before the push
 (§AR-chunked-linking). Local finalization runs after workflow generation and
 the verification required by §FS-local-ci-equivalent-verification, never during
-the strategy loop.
+exploration.
 
 ## AR-pr-eligibility: PR eligibility boundary
 
@@ -63,6 +63,15 @@ descriptor. Shared repository edits are allowed only when local verification
 (§FS-local-ci-equivalent-verification) proved them necessary, and those paths
 must be listed in descriptor verification evidence for maintainer review.
 
+A `forge-metadata` run and the review of its published pull request decide the
+file set with one resolver: it admits exactly what
+§root/FS-contribution-contract.2 admits for the coordinate — the version's own
+files, an allowed-Docker-image file whose image the test lists, routed owner
+metadata in the contract's added-only shape, and the new directories that move a
+version off a shared suite. The scope gate, every checkpoint, publication, and
+the check of a review fix all ask it, so an edit outside the set fails the scope
+gate as a fix request and is never reverted silently.
+
 ## AR-publication-descriptor: Durable publication descriptor
 
 Local finalization writes schema version `1` to
@@ -92,9 +101,10 @@ The descriptor contains data, never GitHub instructions:
   reference and publication metrics, local verification evidence, optional
   post-generation intervention, and Forge revision evidence;
 - typed flags for chunking, final-chunk state, and human-intervention evidence;
-- the authoritative pre-push review verdict as its own object
-  (§FS-local-branch-review). It carries `approved`, or `rejected` with the
-  required `human-intervention` or `close` action, plus the review comment,
+- optionally, a pre-push review verdict as its own object, which a
+  `forge-metadata` run never writes because its review is the local audit
+  before the push (§FS-local-branch-review). It carries `approved`, or `rejected` with
+  the required `human-intervention` or `close` action, plus the review comment,
   finding, fix note, model and session provenance, and changed-path evidence;
 - typed follow-up facts for deferred dynamic-access coverage or a tested-version
   split, each carrying the number of the issue Forge already opened locally, so
@@ -125,8 +135,8 @@ body it publishes come from the shared non-mutating renderer
 (§AR-pr-preview-builders), never from a second rendering path.
 
 Strict validation exposes no synthetic review check. The descriptor itself is
-the exact-head decision record consumed later by the authenticated Forge
-PR-review process (§FS-automated-pr-review).
+the exact-head record of what the run verified before the push
+(§FS-local-ci-equivalent-verification).
 
 Its push trigger is scoped to the descriptor path, which excludes ordinary
 repair pushes. A force-pushed rebase can still match that path when GitHub's
@@ -228,7 +238,7 @@ not a commit-range addition of the new directory. When the new suite exists but
 the previous suite does not, the body says that no baseline suite is available;
 reviewers use the PR's **Files changed** tab for the complete diff.
 
-### New library support and coverage improvement
+### 1. New library support and coverage improvement
 
 Trusted templates `library-new-request` and `library-update-request` both report
 the agent
@@ -237,22 +247,30 @@ token counts; iteration count; library-coverage and generated lines-of-code
 metrics; metadata-entry counts; and dynamic-access coverage with its supporting
 evidence.
 
-They differ only in the stats view: new-library support reports the generated
+They differ in what they compare: new-library support reports the generated
 library stats plus an explanation when covered-call and metadata-entry counts
-diverge, while coverage improvement reports a before/after stats diff computed
-from the run's baseline snapshot. New-library PRs link with `Fixes:` for a
-single-PR run and `Refs:` for non-final chunked dynamic-access chunks
-(§AR-chunked-linking).
+diverge, while coverage improvement reports the version match of its library
+update target (§FS-library-update-tested-version-split) and a before/after diff
+of the coordinate's metadata-entry counts and stats. The before side is the
+run's baseline snapshot, the coordinate as `prepare` leaves it: a version that
+already owns its metadata keeps its state on the pinned base, and any other
+version starts as a copy of the entry it was added beside. The previous version
+remains the explore goal and the coverage gate's baseline
+(§AR-forge-workflow-pipeline.7).
+New-library PRs link with `Fixes:` for a single-PR run and `Refs:` for non-final
+chunked dynamic-access chunks (§AR-chunked-linking).
 
-### Java fail-fix (javac and java-run)
+### 2. Repair fail-fix (javac, java-run, and native-image build)
 
-Trusted templates `fixes-javac-fail` and `fixes-java-run-fail` share one body
-shape:
+Trusted templates `fixes-javac-fail`, `fixes-java-run-fail`, and
+`fixes-native-image-build-fail` share one body shape:
 the agent generation metrics, a stats comparison for the bumped version, and a
 bounded test-source comparison so reviewers can see what the fix changed without
-preventing PR creation. The two differ only in workflow identity (compilation
-vs. runtime wording), the metrics file, and the PR label
-(§AR-java-fail-fix-workflow).
+preventing PR creation. The three differ only in workflow identity (Java
+compilation, JVM runtime, or Native Image build wording), the metrics file, and
+the PR label (§AR-java-fail-fix-workflow). A native-image build repair is an
+agent repair of the test project, its flags, or its metadata like the other
+two, so it takes their shape rather than the run-fix template below.
 
 When post-repair dynamic-access exploration is skipped because the report
 exceeds the configured class threshold, the body reports only what that run
@@ -272,20 +290,27 @@ The locally generated follow-up issue keeps the coordinate in its title and uses
 brief sentence stating that it was opened while resolving the repair issue
 because the dynamic-access class count exceeded the threshold.
 
-Neither template blocks on a dynamic-access category regression between the
+None of the three blocks on a dynamic-access category regression between the
 previous and repaired version; coverage trade-offs are settled in review
 (§AR-java-fail-fix-workflow).
 
-### Native-image run-fix
+### 3. Native-image run-fix
 
-The trusted `fixes-native-image-run-fail` template represents a workflow that
-workflow is metadata-first and does not produce agent token metrics, so its body
-omits them. It reports the previous and new library-coverage percentages, a
+The trusted `fixes-native-image-run-fail` template keeps a body of its own,
+because its repair is metadata-first, but takes the title of the other repairs,
+`[GenAI] Test fix for <coordinate> using <model>`, with the prefix the label
+contract gives generated work (§root/FS-repository-functional-spec.4.6.1).
+It reports the previous and new metadata-entry counts and library-coverage
+percentages, the run's strategy, agent, model, token, and iteration summary, a
 stats diff between the previous and new coordinate, a severe-metadata-drop note
 when the new version's metadata shrank suspiciously, and the local
-CI-equivalent verification section (§AR-forge-driver-queues.4).
+CI-equivalent verification section (§AR-forge-workflow-pipeline.5). The repair
+runs on the shared repair route (§FS-forge-workflow-spec-catalog), so a
+deferred exploration adds the deferred-exploration section of §AR-pr-body.2,
+with its `Refs:` line and `Forge-Unblocks-Issue:` trailer. The rest of the body
+stays, since the severe-drop note compares the entry counts.
 
-### Not-for-native-image
+### 4. Not-for-native-image
 
 The trusted `not-for-native-image` template follows
 §AR-not-for-native-image-publication.
@@ -293,7 +318,7 @@ No generation happened, so the body has no generation metrics. It states why the
 artifact is not a Native Image target, includes any replacement guidance, the
 `Fixes:` issue reference, and the local CI-equivalent verification section.
 
-### Code coverage improvement
+### 5. Code coverage improvement
 
 The trusted `code-coverage-improvement` template represents the JaCoCo workflow
 in §AR-code-coverage-improvement, which measures method coverage rather than
@@ -314,7 +339,7 @@ that block names nothing that produced the run. The publication ID trailer and
 the model in the head branch identify it instead. The descriptor still records
 the Forge revision, so the evidence survives even though the body drops it.
 
-### Real-use tests
+### 6. Real-use tests
 
 The trusted `real-use-tests` template follows §AR-real-use-tests-publication
 and reads only the run's stats record. Its title names the coordinate. Its body
@@ -346,7 +371,10 @@ publication source of truth. Both paths render the pull request that
 Publication owns user-visible GitHub linkage: PR labels, `Fixes:` issue
 references, review text, metrics summaries, and human-intervention visibility.
 It must apply the PR label that corresponds to the successful workflow result,
-not the issue queue label when those differ. A single-PR workflow links the PR
+not the issue queue label when those differ. Every route also applies `GenAI`:
+each publishes generated work (§root/FS-repository-functional-spec.4.6.1), and
+the maintainer drain queue takes a held pull request only by that label
+(§root/FS-maintainer-agent-queues.3). A single-PR workflow links the PR
 to its claimed issue with `Fixes: #<issue>`, so merging the PR closes the issue.
 When a library-update publication splits tested versions or test-version
 consumers according to §FS-library-update-tested-version-split, the PR body
@@ -383,11 +411,13 @@ readable during migration.
 
 ## AR-not-for-native-image-publication: Not-for-native-image publication
 
-The `not-for-native-image` route handles artifacts that the
-`library-new-request` driver judged not to be GraalVM Native Image targets
-(§AR-forge-drivers). Local finalization stages the marker
+The `not-for-native-image` route handles artifacts judged not to be GraalVM
+Native Image targets. A `forge-metadata` run makes that judgment in `prepare`,
+from the artifact's published files alone, and goes straight to `publish`
+(§FS-not-for-native-image-record). The run stages the marker
 `metadata/<group>/<artifact>/index.json`, its publication stats path, and the
-descriptor, then runs the same verification and push boundary as other routes.
+descriptor with task type `not-for-native-image`, then crosses the same
+verification and push boundary as other routes.
 
 The trusted publisher renders the reason and replacement guidance, links the PR
 with `Fixes: #<issue>`, and applies the fixed `GenAI`,

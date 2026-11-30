@@ -113,6 +113,13 @@ public final class MetadataGenerationUtils {
         return roots;
     }
 
+    /// The `fromJar` package list: the coordinate entry's `allowed-packages` followed by the
+    /// package roots of the resolved library JAR (§AR-test-harness.5).
+    public static List<String> allowedPackagesFromJar(Project project, ProjectLayout layout, Coordinates coordinates) throws IOException {
+        return MetadataIndexUpdateUtils.mergeWithAllowedPackagesInIndexJson(
+                layout, coordinates, derivePackageRootsFromJar(project, coordinates));
+    }
+
     /**
      * Returns true if the tests build.gradle already contains a native-image agent block.
      */
@@ -123,6 +130,14 @@ public final class MetadataGenerationUtils {
         }
         String buildGradle = Files.readString(buildFilePath, StandardCharsets.UTF_8);
         return Pattern.compile("(?s)\\bagent\\s*\\{").matcher(buildGradle).find();
+    }
+
+    /// Writes `user-code-filter.json` for `packages` and appends the agent block that reads it
+    /// when `build.gradle` has none: the filter step `generateMetadata` and `generateUserCodeFilter`
+    /// share (§AR-test-harness.5).
+    public static void writeUserCodeFilter(Path testsDirectory, List<String> packages) throws IOException {
+        addUserCodeFilterFile(testsDirectory, packages);
+        addAgentConfigBlock(testsDirectory);
     }
 
     /**
@@ -321,8 +336,7 @@ public final class MetadataGenerationUtils {
                 "Cannot generate metadata", testsDirectory
         );
 
-        GeneralUtils.printInfo("Performing metadata copy");
-        GeneralUtils.invokeCommand(execOps, gradlew.toString(), List.of("metadataCopy", "--task", "test", "--dir", resolvedMetadataDirectory.toString()), "Cannot perform metadata copy", testsDirectory);
+        copyAgentMetadata(execOps, gradlew, resolvedMetadataDirectory, null, testsDirectory);
     }
 
     /**
@@ -358,8 +372,35 @@ public final class MetadataGenerationUtils {
         GeneralUtils.printInfo("Generating metadata");
         GeneralUtils.invokeCommand(execOps, gradlew.toString(), List.of("-Pagent", "test"), env, "Cannot generate metadata", testsDirectory);
 
+        copyAgentMetadata(execOps, gradlew, resolvedMetadataDirectory, env, testsDirectory);
+    }
+
+    /// Copies the agent output into `metadataDirectory`, the one step every generation flow shares,
+    /// and moves hidden-lambda conditions to their host class there (§FS-metadata.2). It refuses
+    /// a bundle the test run left without a condition (§FS-metadata.2.3, §graal/GR-80923).
+    private static void copyAgentMetadata(
+            ExecOperations execOps,
+            Path gradlew,
+            Path metadataDirectory,
+            Map<String, String> env,
+            Path testsDirectory
+    ) {
         GeneralUtils.printInfo("Performing metadata copy");
-        GeneralUtils.invokeCommand(execOps, gradlew.toString(), List.of("metadataCopy", "--task", "test", "--dir", resolvedMetadataDirectory.toString()), env, "Cannot perform metadata copy", testsDirectory);
+        GeneralUtils.invokeCommand(
+                execOps, gradlew.toString(),
+                List.of("metadataCopy", "--task", "test", "--dir", metadataDirectory.toString()),
+                env, "Cannot perform metadata copy", testsDirectory
+        );
+        Path metadataFile = metadataDirectory.resolve("reachability-metadata.json");
+        // The agent names a method reference's hidden class as the condition (§graal/GR-80926).
+        try {
+            ResourceBundleConditions.requireRestored(metadataFile);
+            if (HiddenLambdaConditions.rewriteFile(metadataFile)) {
+                GeneralUtils.printInfo("Rewrote hidden lambda conditions to their host class in " + metadataFile);
+            }
+        } catch (IOException e) {
+            throw new RuntimeException("Cannot rewrite hidden lambda conditions in " + metadataFile, e);
+        }
     }
 
     private static Path resolveMetadataDirectory(ProjectLayout layout, Path metadataDirectory) {
@@ -400,7 +441,7 @@ public final class MetadataGenerationUtils {
         Files.copy(mergedMetadataFile, durableMetadataDirectory.resolve("reachability-metadata.json"), StandardCopyOption.REPLACE_EXISTING);
     }
 
-    private static void deleteRecursively(Path path) throws IOException {
+    static void deleteRecursively(Path path) throws IOException {
         if (!Files.exists(path)) {
             return;
         }

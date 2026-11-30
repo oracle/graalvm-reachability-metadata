@@ -8,12 +8,11 @@
 import os
 import signal
 
-from ai_workflows.core.workflow_strategy import (
-    RUN_STATUS_CHUNK_READY,
-    RUN_STATUS_SUCCESS,
-    SUCCESS_WITH_INTERVENTION_STATUS,
-)
 from utility_scripts.host_graalvm_checks import ISSUE_GRAALVM_ENV_VARS
+
+RUN_STATUS_SUCCESS = "success"
+RUN_STATUS_CHUNK_READY = "chunk_ready"
+SUCCESS_WITH_INTERVENTION_STATUS = "success_with_intervention"
 
 
 DEFAULT_MAX_ISSUES = 5  # Default maximum number of issues to process per run
@@ -65,9 +64,11 @@ LABEL_LIBRARY_NEW = "library-new-request"
 LABEL_LIBRARY_UPDATE = "library-update-request"
 LABEL_JAVAC_FAIL = "fails-javac-compile"
 LABEL_JAVA_RUN_FAIL = "fails-java-run"
+LABEL_NI_BUILD_FAIL = "fails-native-image-build"
 LABEL_NI_RUN_FAIL = "fails-native-image-run"
 LABEL_PR_JAVAC_FIX = "fixes-javac-fail"
 LABEL_PR_JAVA_RUN_FIX = "fixes-java-run-fail"
+LABEL_PR_NI_BUILD_FIX = "fixes-native-image-build-fail"
 LABEL_PR_NI_RUN_FIX = "fixes-native-image-run-fail"
 LABEL_PR_LIBRARY_UPDATE = "library-update-request"
 LABEL_PR_CODE_COVERAGE = "code-coverage-improvement"
@@ -80,6 +81,10 @@ LABEL_HUMAN_INTERVENTION = "human-intervention"
 LABEL_HUMAN_INTERVENTION_FIXED = "human-intervention-fixed"
 LABEL_FORGE_MERGE_FOLLOW_UP = "forge-merge-follow-up"
 LABEL_NOT_FOR_NATIVE_IMAGE = "not-for-native-image"
+# Waits on a GraalVM defect and holds an item out of automation. §root/FS-graalvm-blocked-work.2
+LABEL_GRAALVM_BUG = "graalvm-bug"
+# Never fetched, whatever the queue or tier. §FS-forge-scope, §FS-forge-run-requirements.2.1
+ALWAYS_EXCLUDED_ISSUE_LABELS: tuple[str, ...] = (LABEL_NOT_FOR_NATIVE_IMAGE, LABEL_GRAALVM_BUG)
 LABEL_LIBRARY_UNSUPPORTED_VERSION = "library-unsupported-version"
 LABEL_CHUNKED_DYNAMIC_ACCESS = "chunked-dynamic-access"
 LABEL_RESUMABLE = "resumable"
@@ -104,6 +109,7 @@ ISSUE_CLAIM_LOCK_DIRNAME = "metadata-forge-issue-claim-locks"
 ISSUE_CLAIM_CACHE_REASON_ASSIGNED = "assigned"
 ISSUE_CLAIM_CACHE_REASON_HUMAN_INTERVENTION = "human_intervention"
 ISSUE_CLAIM_CACHE_REASON_NOT_FOR_NATIVE_IMAGE = "not_for_native_image"
+ISSUE_CLAIM_CACHE_REASON_GRAALVM_BUG = "graalvm_bug"
 ISSUE_CLAIM_CACHE_REASON_BLOCKED = "blocked"
 ISSUE_CLAIM_CACHE_REASON_CLOSED = "closed"
 ISSUE_CLAIM_CACHE_REASON_MISSING_PROJECT_ITEM = "missing_project_item"
@@ -113,6 +119,7 @@ ISSUE_CLAIM_CACHE_REASONS = {
     ISSUE_CLAIM_CACHE_REASON_ASSIGNED,
     ISSUE_CLAIM_CACHE_REASON_HUMAN_INTERVENTION,
     ISSUE_CLAIM_CACHE_REASON_NOT_FOR_NATIVE_IMAGE,
+    ISSUE_CLAIM_CACHE_REASON_GRAALVM_BUG,
     ISSUE_CLAIM_CACHE_REASON_BLOCKED,
     ISSUE_CLAIM_CACHE_REASON_CLOSED,
     ISSUE_CLAIM_CACHE_REASON_MISSING_PROJECT_ITEM,
@@ -149,9 +156,10 @@ PUBLICATION_METRICS_EXTRA_KEYS: tuple[str, ...] = (
 # by default. The only exception is an external dependency failure, which surfaces
 # as a typed exception at the Python boundary that issues it: GitHub (`gh`) as
 # `GitHubError` / `GitHubRateLimitExceeded`, remote git as `GitTransportError`, and
-# a Gradle build that never left configuration as `GradleBootstrapFailure`.
-# Maven Central and Docker registry failures have no such boundary (Gradle owns
-# them inside `./gradlew test`); they fall through to the safe logical default.
+# a Gradle build that never left configuration as `GradleBootstrapFailure`. A
+# run's Gradle builds raise `RepositoryUnreachable` on a repository that failed;
+# Docker registry failures have no such boundary and fall through to the safe
+# logical default.
 # §FS-human-intervention-policy
 NOT_FOR_NATIVE_IMAGE_LABEL_COLOR = "5319E7"
 NOT_FOR_NATIVE_IMAGE_LABEL_DESCRIPTION = (
@@ -181,6 +189,7 @@ SUPPORTED_FORGE_REVIEW_TASK_TYPES = {
     "library-update-request",
     "fixes-javac-fail",
     "fixes-java-run-fail",
+    "fixes-native-image-build-fail",
     "fixes-native-image-run-fail",
     "not-for-native-image",
     BENCHMARK_PUBLICATION_TASK_TYPE,
@@ -197,8 +206,9 @@ INTERRUPT_REASON_SHUTDOWN = "shutdown request"
 INTERRUPT_REASON_GRADLE_BOOTSTRAP = "Gradle bootstrap infrastructure failure"
 SHUTDOWN_SIGNAL_POLL_SECONDS = 5.0
 
-PIPELINE_LABELS = {LABEL_LIBRARY_NEW, LABEL_LIBRARY_UPDATE, LABEL_JAVAC_FAIL, LABEL_JAVA_RUN_FAIL, LABEL_NI_RUN_FAIL}
-FAILURE_PIPELINE_LABELS = {LABEL_JAVAC_FAIL, LABEL_JAVA_RUN_FAIL, LABEL_NI_RUN_FAIL}
+# The four `fails-*` labels share the repair route. §FS-forge-scope
+FAILURE_PIPELINE_LABELS = {LABEL_JAVAC_FAIL, LABEL_JAVA_RUN_FAIL, LABEL_NI_BUILD_FAIL, LABEL_NI_RUN_FAIL}
+PIPELINE_LABELS = {LABEL_LIBRARY_NEW, LABEL_LIBRARY_UPDATE, *FAILURE_PIPELINE_LABELS}
 
 # Named rules of the post-claim issue-form gate. The name of the failed rule is
 # what a rejection reports and what selects its comment. §FS-forge-run-requirements.3
@@ -211,3 +221,7 @@ ISSUE_FORM_REJECTION_MARKER_PREFIX = "<!-- forge-issue-form-rejection"
 
 CLAIM_BACKOFF_MIN = 5  # Minimum seconds to wait before verifying claim
 CLAIM_BACKOFF_MAX = 10  # Maximum seconds to wait before verifying claim
+# A release GitHub cannot confirm is retried this often, this far apart, then
+# reported as unconfirmed. §FS-forge-run-requirements
+CLAIM_RELEASE_ATTEMPTS = 3
+CLAIM_RELEASE_RETRY_DELAY_SECONDS = 60

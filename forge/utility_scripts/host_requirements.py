@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import subprocess
 import sys
 from dataclasses import dataclass
 from typing import Mapping, Sequence
@@ -21,13 +22,11 @@ from ai_workflows.agents.agent_runtime import (  # noqa: E402
     SUPPORTED_AGENT_BACKENDS,
     get_analysis_agent,
     get_setup_agent,
-    resolve_provider,
     default_agent_for_backend,
-    default_model_for_backend,
-    normalize_backend_name,
 )
 from utility_scripts.host_access_checks import (  # noqa: E402
     AccessChecks,
+    NETWORK_HOSTS_GITHUB,
     PROJECT_NUMBER,
     REPOSITORY_NAME,
     REPOSITORY_OWNER,
@@ -42,11 +41,8 @@ from utility_scripts.host_graalvm_checks import (  # noqa: E402
     ISSUE_GRAALVM_ENV_VARS,
     resolve_graalvm_version_check,
 )
+from utility_scripts.host_probes import ProbeResult, is_github_transient, probe_tcp_host  # noqa: E402
 from utility_scripts.host_toolchain_checks import ToolchainChecks  # noqa: E402
-from utility_scripts.strategy_loader import (  # noqa: E402
-    apply_test_agent_alias,
-    load_predefined_strategies,
-)
 
 
 ISSUE_LIMIT_ENV_VARS = (
@@ -94,6 +90,9 @@ COVERAGE_REQUIREMENTS = QueueRequirements(
     github_work=True,
     coverage_work=True,
 )
+#: `EX_TEMPFAIL`: every failed check is transient, so a launcher may wait and check again
+#: (§FS-forge-host-requirements.1).
+TRANSIENT_FAILURE_EXIT_STATUS = 75
 
 
 @dataclass(frozen=True)
@@ -107,6 +106,8 @@ class CheckResult:
     detail: str
     remediation: str = ""
     advisory: bool = False
+    # A failure that clears on its own rather than a host fault (§FS-forge-host-requirements.1).
+    transient: bool = False
 
     @property
     def status(self) -> str:
@@ -117,7 +118,9 @@ class CheckResult:
             return "INFO"
         if self.passed:
             return "PASS"
-        return "WARN" if self.advisory else "FAIL"
+        if self.advisory:
+            return "WARN"
+        return "RETRY" if self.transient else "FAIL"
 
     @property
     def blocks_work(self) -> bool:
@@ -132,8 +135,6 @@ class AgentRequirement:
     family: str
     agent: str
     model: str
-    strategy_name: str | None = None
-    provider: str | None = None
 
 
 class HostRequirements(GraalVMEnvironmentChecks, ToolchainChecks, AccessChecks):
@@ -158,8 +159,8 @@ class HostRequirements(GraalVMEnvironmentChecks, ToolchainChecks, AccessChecks):
             setup_family: str | None = None,
             setup_model: str | None = None,
             setup_provider: str | None = None,
-            test_strategy_name: str | None = None,
-            test_strategy_names: Sequence[str] | None = None,
+            review_agent: str | None = None,
+            review_model: str | None = None,
     ) -> None:
         self.forge_dir = os.path.abspath(forge_dir)
         self.forge_repo_dir = os.path.dirname(self.forge_dir)
@@ -194,70 +195,31 @@ class HostRequirements(GraalVMEnvironmentChecks, ToolchainChecks, AccessChecks):
         self.setup_agent = setup_selection.agent
         self.setup_model = setup_selection.model
         self.setup_provider = setup_selection.provider
-        requested_strategy_names = list(test_strategy_names or [])
-        if test_strategy_name and test_strategy_name not in requested_strategy_names:
-            requested_strategy_names.append(test_strategy_name)
-        if not requested_strategy_names and self.environment.get("FORGE_STRATEGY_NAME"):
-            requested_strategy_names.append(str(self.environment["FORGE_STRATEGY_NAME"]))
-        configured_test_strategies = [
-            (strategy_name, self._load_test_strategy(strategy_name))
-            for strategy_name in requested_strategy_names
-        ] or [(None, {})]
-        self.test_requirements = self._resolve_test_requirements(
-            configured_test_strategies,
+        # A run has no test role: the worker, checked as analysis, writes the tests. The review
+        # is always a Claude Code target and exists only where a launcher names its model.
+        # §FS-forge-agent-runtime-selection
+        self.review_requirement: AgentRequirement | None = (
+            AgentRequirement(
+                "claude-code", review_agent or default_agent_for_backend("claude-code"), review_model
+            )
+            if review_model
+            else None
         )
-        primary_test_requirement = self.test_requirements[0]
-        self.test_family = primary_test_requirement.family
-        self.test_agent = primary_test_requirement.agent
-        self.test_model = primary_test_requirement.model
         self.requirements = (
             resolve_queue_requirements(self.environment)
             if requirements is None
             else requirements
         )
         self.graalvm_version_check = resolve_graalvm_version_check(graalvm_version_check, self.environment)
-        self.graalvm_versions = GraalVMVersions(None, None, None)
+        self.graalvm_versions = GraalVMVersions(None, None, None, None)
         self.results: list[CheckResult] = []
+        # One reachability probe per host and gate, shared by the checks that depend on it.
+        self.host_probes: dict[str, ProbeResult] = {}
 
-    def _load_test_strategy(self, strategy_name: str | None) -> dict:
-        """Load the selected strategy, which owns the test role it declares."""
-        if not strategy_name:
-            return {}
-        for strategy in load_predefined_strategies():
-            if strategy.get("name") == strategy_name:
-                return apply_test_agent_alias(strategy, self.environment)
-        raise ValueError(f"Unknown Forge test strategy '{strategy_name}'")
-
-    def _resolve_test_requirements(
-            self,
-            configured_strategies: Sequence[tuple[str | None, dict]],
-    ) -> list[AgentRequirement]:
-        """Resolve and deduplicate the test roles the enabled strategies declare.
-
-        The bundle is the only source: nothing outside it retargets the test role
-        (§FS-forge-agent-runtime-selection), so the probe checks the backend that
-        the named strategy will actually run.
-        """
-        requirements: list[AgentRequirement] = []
-        seen: set[tuple[str, str, str, str | None]] = set()
-        for strategy_name, strategy in configured_strategies:
-            family = normalize_backend_name(
-                strategy.get("agent-family") or strategy.get("agent") or "pi"
-            )
-            agent = strategy.get("agent-command") or default_agent_for_backend(family)
-            model = strategy.get("model") or default_model_for_backend(family)
-            provider = resolve_provider(family, strategy.get("provider"))
-            key = (family, str(agent), str(model), provider)
-            if key in seen:
-                continue
-            seen.add(key)
-            requirements.append(
-                AgentRequirement(
-                    family, str(agent), str(model),
-                    strategy_name=strategy_name, provider=provider,
-                )
-            )
-        return requirements
+    @property
+    def review_role(self) -> AgentRequirement | None:
+        """Return the review agent when this run reviews pull requests, else None."""
+        return self.review_requirement if self.requirements.review_work else None
 
     @property
     def version_check_advisory(self) -> bool:
@@ -268,6 +230,30 @@ class HostRequirements(GraalVMEnvironmentChecks, ToolchainChecks, AccessChecks):
     def separate_repository(self) -> bool:
         """Return whether this run operates on a checkout other than the one holding Forge."""
         return os.path.realpath(self.repo_dir) != os.path.realpath(self.forge_repo_dir)
+
+    def _probe_host(self, host: str) -> ProbeResult:
+        """Probe `host:443` once per gate over the route Forge's tools take."""
+        if host not in self.host_probes:
+            self.host_probes[host] = probe_tcp_host(host, 443, environment=self.environment)
+        return self.host_probes[host]
+
+    def _endpoint_down(self, *hosts: str) -> bool:
+        """Return whether any of these hosts cannot be reached right now.
+
+        A check that fails while the endpoint it needs is down reports the outage,
+        not the host, so its failure is transient (§FS-forge-host-requirements.1).
+        """
+        return any(self._probe_host(host).transient for host in hosts)
+
+    def _github_failure_transient(self, result: subprocess.CompletedProcess[str]) -> bool:
+        """Return whether a failed `gh` or GitHub git call is transient rather than a host fault.
+
+        A rate limit, a GitHub server or network error, or GitHub being unreachable
+        clears on its own (§FS-forge-host-requirements.1).
+        """
+        return result.returncode != 0 and (
+            is_github_transient(result) or self._endpoint_down(*NETWORK_HOSTS_GITHUB)
+        )
 
     def run(self, verbose: bool = False) -> bool:
         """Run selected checks, printing details when requested or work is blocked."""
@@ -280,13 +266,26 @@ class HostRequirements(GraalVMEnvironmentChecks, ToolchainChecks, AccessChecks):
         self._check_github()
         self._check_selected_agents()
         self._check_docker()
-        passed = not any(result.blocks_work for result in self.results)
-        if verbose or not passed:
+        failures: list[CheckResult] = [result for result in self.results if result.blocks_work]
+        if verbose or any(not result.transient for result in failures):
             self._print_manifest()
             self._print_results()
+        elif failures:
+            # A launcher reruns the gate while it waits, so only the failures are printed.
+            self._print_failures(failures)
         elif any(result.status == "WARN" for result in self.results):
             self._print_warnings()
-        return passed
+        return not failures
+
+    def exit_status(self) -> int:
+        """Return 0 when work may start, 75 when every failure is transient, else 1.
+
+        §FS-forge-host-requirements.1
+        """
+        failures: list[CheckResult] = [result for result in self.results if result.blocks_work]
+        if not failures:
+            return 0
+        return TRANSIENT_FAILURE_EXIT_STATUS if all(result.transient for result in failures) else 1
 
     def _print_manifest(self) -> None:
         issue_text = "enabled" if self.requirements.issue_work else "disabled"
@@ -332,17 +331,11 @@ class HostRequirements(GraalVMEnvironmentChecks, ToolchainChecks, AccessChecks):
                 f"  - Setup agent: {self.setup_agent} model={self.setup_model}, "
                 "network access for URL discovery"
             )
-        if self.requirements.issue_work:
-            for test_requirement in self.test_requirements:
-                strategy_suffix = (
-                    f" strategy={test_requirement.strategy_name}"
-                    if test_requirement.strategy_name
-                    else ""
-                )
-                print(
-                    f"  - Test agent: {test_requirement.agent} "
-                    f"model={test_requirement.model}{strategy_suffix}, offline repository tools"
-                )
+        if self.review_role is not None:
+            print(
+                f"  - Review agent: {self.review_role.agent} model={self.review_role.model}, "
+                "network access for the GraalVM history"
+            )
         if self.requirements.build_work:
             print("  - Docker: access to the Docker daemon and configured image registries")
         print("[forge-host] Required environment:")
@@ -377,8 +370,11 @@ class HostRequirements(GraalVMEnvironmentChecks, ToolchainChecks, AccessChecks):
             detail: str,
             remediation: str = "",
             advisory: bool = False,
+            transient: bool = False,
     ) -> None:
-        self.results.append(CheckResult(category, name, required, passed, detail, remediation, advisory))
+        self.results.append(
+            CheckResult(category, name, required, passed, detail, remediation, advisory, transient)
+        )
 
     def _print_results(self) -> None:
         print("[forge-host] Check results:")
@@ -389,13 +385,28 @@ class HostRequirements(GraalVMEnvironmentChecks, ToolchainChecks, AccessChecks):
         failures = [result for result in self.results if result.blocks_work]
         warnings = [result for result in self.results if result.status == "WARN"]
         if failures:
-            sys.stdout.flush()
-            print(f"ERROR: {len(failures)} required check(s) failed. No work was started.")
+            self._print_failure_summary(failures)
             return
         if warnings:
             print(f"[forge-host] PASS with {len(warnings)} warning(s); work may start.")
         else:
             print("[forge-host] PASS: all required host checks succeeded; work may start.")
+
+    def _print_failures(self, failures: list[CheckResult]) -> None:
+        """Print only the failed checks and their fixes."""
+        for result in failures:
+            print(f"  [{result.status}] {result.category}: {result.name} — {result.detail}")
+            if result.remediation:
+                print(f"         Fix: {result.remediation}")
+        self._print_failure_summary(failures)
+
+    @staticmethod
+    def _print_failure_summary(failures: list[CheckResult]) -> None:
+        sys.stdout.flush()
+        if all(result.transient for result in failures):
+            print(f"RETRY: {len(failures)} required check(s) failed transiently. No work was started.")
+        else:
+            print(f"ERROR: {len(failures)} required check(s) failed. No work was started.")
 
     def _print_warnings(self) -> None:
         """Print only non-blocking warnings when the successful report is compact."""
@@ -404,65 +415,6 @@ class HostRequirements(GraalVMEnvironmentChecks, ToolchainChecks, AccessChecks):
         for result in warnings:
             print(f"  [WARN] {result.category}: {result.name} — {result.detail}")
         print(f"[forge-host] PASS with {len(warnings)} warning(s); work may start.")
-
-
-def verify_host_requirements(
-        forge_dir: str,
-        python_bin: str | None = None,
-        requirements: QueueRequirements | None = None,
-        graalvm_version_check: str | None = None,
-        environment: Mapping[str, str] | None = None,
-        repo_dir: str | None = None,
-        test_strategy_name: str | None = None,
-        test_strategy_names: Sequence[str] | None = None,
-        verbose: bool = False,
-) -> bool:
-    """Run every host requirement selected by this run and report whether work may start.
-
-    `repo_dir` is the reachability-metadata checkout the run operates on; it defaults to the
-    checkout that contains `forge_dir` (§FS-forge-host-requirements).
-    """
-    host_requirements = HostRequirements(
-        forge_dir,
-        python_bin or sys.executable,
-        environment,
-        requirements,
-        graalvm_version_check,
-        repo_dir,
-        test_strategy_name=test_strategy_name,
-        test_strategy_names=test_strategy_names,
-    )
-    return host_requirements.run(verbose=verbose)
-
-
-def ensure_host_requirements(
-        forge_dir: str,
-        python_bin: str | None = None,
-        requirements: QueueRequirements | None = None,
-        graalvm_version_check: str | None = None,
-        environment: Mapping[str, str] | None = None,
-        repo_dir: str | None = None,
-        test_strategy_name: str | None = None,
-        test_strategy_names: Sequence[str] | None = None,
-        verbose: bool = False,
-) -> None:
-    """Stop the process with a non-zero exit when a required host capability is missing.
-
-    §FS-forge-host-requirements
-    """
-    passed = verify_host_requirements(
-        forge_dir,
-        python_bin,
-        requirements,
-        graalvm_version_check,
-        environment,
-        repo_dir,
-        test_strategy_name,
-        test_strategy_names,
-        verbose,
-    )
-    if not passed:
-        sys.exit(1)
 
 
 def resolve_queue_requirements(environment: Mapping[str, str]) -> QueueRequirements:
@@ -525,7 +477,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--setup-family", choices=SUPPORTED_AGENT_BACKENDS, default=None)
     parser.add_argument("--setup-model", default=None)
     parser.add_argument("--setup-provider", default=None)
-    parser.add_argument("--test-strategy", action="append", default=None)
+    parser.add_argument("--review-agent", default=None, help="Claude Code executable of the PR review.")
+    parser.add_argument("--review-model", default=None, help="Model of the PR review; selects the role.")
     parser.add_argument("-v", "--verbose", action="store_true", help="Print the complete host report.")
     parser.add_argument(
         "--graalvm-version-check",
@@ -559,7 +512,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             setup_family=args.setup_family,
             setup_model=args.setup_model,
             setup_provider=args.setup_provider,
-            test_strategy_names=args.test_strategy,
+            review_agent=args.review_agent,
+            review_model=args.review_model,
         )
     except ValueError as exc:
         print(f"ERROR: Forge host requirement configuration is invalid: {exc}", file=sys.stderr)
@@ -569,7 +523,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    return 0 if host_requirements.run(verbose=args.verbose) else 1
+    host_requirements.run(verbose=args.verbose)
+    return host_requirements.exit_status()
 
 
 if __name__ == "__main__":

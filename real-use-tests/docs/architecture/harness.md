@@ -68,7 +68,7 @@ The `tests/` resolver is rooted at `tests/src/` and the real-use resolver at
 `real-use-tests/src/`, so each suite's test tasks run only its own projects:
 `test`, `javaTest`, and `nativeTest` never run a real-use test, and the
 `realUse*` tasks never run a `tests/` test. CI keeps the same split: the
-`tests/` test jobs never run a real-use test, and the real-use job of §4 never
+`tests/` test jobs never run a real-use test, and the real-use job of §AR-real-use-test-harness.4 never
 runs a `tests/` test (§FS-real-use-tests.3). The style checks run no tests and
 cover both suites, so `checkstyle`, `testAllInfra`, and the checkstyle CI
 matrix also check changed real-use projects. Stats, coverage, and
@@ -84,7 +84,10 @@ A pull-request workflow runs the real-use projects the pull request changes
   detect-file-changes action (§root/AR-detect-file-changes), and
   `generateChangedRealUseMatrix` maps the changed paths to the coordinates of
   the real-use projects that still exist, failing for a project whose
-  coordinate the repository does not support (§FS-real-use-tests.1);
+  coordinate the repository does not support (§FS-real-use-tests.1). The
+  changed paths are the diff from the merge base of the pull request's base
+  and head: a project that reached the base branch after the pull request
+  forked is not one it changes, though the merge checkout still holds it;
 - it runs `realUseJavaTest`, then `realUseNativeTest`, for those coordinates
   on the `generateChangedRealUseMatrix` section of `ci.json`, which names only
   `latest-ea` and only the `current-defaults` native-image mode

@@ -78,57 +78,10 @@ data.
 | `test` / `tckTest` | The full lane: validation, JVM tests, then native-image tests. |
 | `clean` / `tckClean` | Clear a coordinate's build outputs. |
 
-Layered test tasks use `-Ptck.baseLayerDir=<dir>` or `GVM_TCK_BASE_LAYER_DIR`
-when supplied; otherwise they default to `build/native-base-layer`. The base
-layer directory contains `base-layer.nil` plus a manifest keyed by the exact
-`native-image --version`, OS/architecture, native-image mode,
-base-layer module set (`java.base`, `java.management`, `java.naming`, `java.sql`,
-`jdk.unsupported`, `java.desktop`, `java.scripting`, `jdk.httpserver`,
-`java.net.http`, `java.sql.rowset`, `jdk.jfr`, `java.smartcardio`,
-`java.transaction.xa`, `java.security.sasl`, `java.xml`, `jdk.dynalink`,
-`jdk.jsobject`, `jdk.localedata`, and `jdk.xml.dom`), and build arguments,
-so a stale or mismatched layer is rejected before any per-coordinate native
-image is built.
-
-The dedicated-layer lane keeps the shared-layer lane intact but moves layer
-creation into each coordinate build. Each layer includes the same JDK modules
-as the shared layer plus every class and resource in the resolved tested-library
-JARs and the resolved JUnit runtime JARs, including JUnit's support artifacts
-and the Native Build Tools `junit-platform-native` artifact that supplies
-`JUnitPlatformFeature`. The base analysis classpath contains resolved dependency
-JARs but excludes the coordinate's compiled test classes, test resources, and
-test JAR. Both layer builds activate `JUnitPlatformFeature`. The base invocation
-uses infrastructure-generated selectors for the JUnit engine roots, establishing
-JUnit's initialization and reachability policy without trying to resolve absent
-test classes. The application invocation uses the coordinate's real unique-ID
-files to discover and register those classes. The written test code therefore
-remains exclusively in the final application layer.
-The base build uses the same resolved Native Image configuration directories as
-the final test image. For both builds, it stages test-scoped
-`reachability-metadata.json` without conditions because LayerCreate does not
-preserve runtime `typeReached` tracking for selected JAR types. The normal test
-lane still validates the original conditions; the dedicated lane applies the
-same metadata unconditionally in both analyses to keep class-initialization
-policy stable without including test classes or unrelated test resources in the
-base layer.
-Gradle rebuilds the layer when its coordinate, Native Image settings,
-configuration, or base-analysis classpath changes. The final test image retains
-the complete standalone test runtime classpath while using the
-coordinate-specific layer.
-CI supplies `-Ptck.layered.deleteDedicatedLayerAfterTest=true` to delete each
-large coordinate layer after its test; local runs retain layers for reuse unless
-they explicitly request the same cleanup behavior.
-
-`testSharedLayer` can run a coordinate batch in collecting mode with
-`-Ptck.layered.continueOnCoordinateFailure=true`; when combined with
-`-Ptck.layered.coordinateFailureReport=<file>`, it writes one failed coordinate
-per line before failing the task at the end of the batch.
-
-The manual layered workflow supplies `-Ptck.excludedCoordinatesFile` with the
-shared-layer residual-failure list to the shared lane and the dedicated-layer
-residual-failure list to the dedicated lane. This keeps known failures from
-hiding new failures while allowing each lane's failures to be triaged
-independently. Other workflows do not supply an exclusion file.
+Layer construction and validation are detailed in §AR-native-test-layers.
+Shared bases reuse common policy or build a coordinate-specific base; dedicated
+bases include the library and JUnit while keeping the test classes in the final
+application. Both paths preserve the library's configured build policy.
 
 ### 3.1 Running the JVM lane on a different JDK
 
@@ -146,15 +99,6 @@ host Gradle — the Crema JVM of §AR-test-all-metadata-crema is the motivating
 case. Because the selected JDK is used unmodified, a failure under it is a
 property of that JDK and not of the harness, which is what makes the resulting
 run usable as a bug report.
-
-`GVM_TCK_TEST_DISABLE_ASSERTIONS=true` is the one exception, and it is opt-in and
-off by default. Gradle enables assertions on every test worker, so a JDK that
-rejects `-ea` outright fails all workers at VM startup and the run yields a
-single finding repeated once per coordinate instead of a survey. Setting this
-clears Gradle's `enableAssertions` so the sweep can reach the failures behind
-that one. It changes what the tests check: assertions no longer fire, so a test
-that verifies via `assert` passes vacuously. A run with this set is a
-bug-discovery run, never evidence that a library is supported.
 
 ## 4. Native-image metadata tracing
 
@@ -177,10 +121,11 @@ Tasks that create or update metadata, tests, and index entries.
 | `scaffold` | Create the test project and metadata skeleton for a new coordinate from the scaffold templates (§AR-build-infrastructure). |
 | `contribute` | Guided contribution flow for a new coordinate. |
 | `generateMetadata` | Generate metadata for a coordinate (optionally deriving `user-code-filter.json` from the resolved JAR). |
+| `generateUserCodeFilter` | Write what `generateMetadata --agentAllowedPackages=fromJar` writes besides metadata, without compiling or running the tests: `user-code-filter.json` from the entry's existing `allowed-packages`, the resolved JAR's package roots, and the test-source packages; the agent block appended to `build.gradle` when it has none; and the JAR's roots added to the entry's `allowed-packages` (§forge/AR-forge-workflow-pipeline.4.1). |
 | `splitTestOnlyMetadata` | Move test-only metadata into test resources (§FS-repository-functional-spec.5.1, §FS-metadata). |
 | `routeForeignMetadata` | After metadata validation fails, relocate uniquely owned foreign-condition entries to supported artifact/version buckets, validate the affected owners, and regenerate their statistics (§FS-metadata). |
 | `fixTestNativeImageRun` | Regenerate metadata for a new version failing a native-image run. |
-| `addTestedVersion` | Record a newly passing version in the artifact's `index.json` and refresh the mirrored stats and shared test sources; used by the compatibility workflow (§FS-repository-functional-spec.9). |
+| `addTestedVersion` | Record a newly passing version in the artifact's `index.json` and refresh the mirrored stats and shared test sources; used by the compatibility workflow (§FS-library-version-update-automation.3). |
 | `addLibraryMetadataIndexJson`, `addLibraryAsLatestMetadataIndexJson`, `extractLibraryTestParams` | Lower-level index and parameter helpers. |
 
 ## 6. Docker image management
@@ -213,7 +158,7 @@ These emit the GitHub Actions matrices the workflows consume, all driven by
 | `generateDynamicAccessCoverageReport`, `analyzeExternalLibraryDynamicAccess` | Dynamic-access coverage reporting (§FS-repository-functional-spec.4.5). |
 | `nativeTestPGOSampling` | Build coordinate native tests with instrumented and sampled PGO and the analysis call-tree CSV dump for Forge deep-coverage navigation (§forge/AR-code-coverage-deep-navigation.1). |
 | `runNativeTestPGO` | Run the profiled image and write its `.iprof` — sampled stacks plus instrumented counters — to the required absolute `pgoProfilePath`. |
-| `generateLibraryStats`, `listTopCoordinatesByMetric`, `generateTopCoordinatesByMetricMatrix`, `generateReadmeBadgeSummary`, `generateDependencyGraph` | Produce and query the stats mirror, README badge inputs, and dependency graphs that feed the coverage dashboard (§AR-publish-scheduled-coverage). Library coverage analyzes only the coordinate's unclassified main JAR and includes both the regular and tracked extension suites. |
+| `generateLibraryStats`, `listTopCoordinatesByMetric`, `generateTopCoordinatesByMetricMatrix`, `generateReadmeBadgeSummary`, `generateDependencyGraph` | Produce and query the stats mirror, README badge inputs, and dependency graphs that feed the coverage dashboard (§AR-publish-scheduled-coverage). Library coverage analyzes only the coordinate's main JAR and includes both the regular and tracked extension suites. |
 | `package` | Zip the `metadata/` directory into the release artifact consumed by native-build-tools (§FS-repository-functional-spec.4). |
 
 `generateDynamicAccessCoverageReport` derives its call sites from the native
@@ -224,21 +169,24 @@ input. An empty report therefore always means the library reported no
 dynamic access, never that nothing was built, so a consumer may treat a zero-call
 report as a property of the library (§forge/AR-dynamic-access-fallback-and-failure).
 
-Dynamic-access coverage normally marks a call site covered when its stack frame
-carries a source line and JaCoCo covered that line. Some jars are compiled
-without a `LineNumberTable`, so every dynamic-access frame is line-less
-(`Unknown Source`) and line-based matching can never succeed. In that case only
-— the report has call sites but none carries a line number — the harness
-collects `native-image-agent` configuration origins from a JVM `test` run and
-falls back to matching the complete origin path against the statically reported
-call sites. The harness streams the agent's compressed origin tree and marks a
-line-less call site covered when the same path contains both its exact tracked
-API and its caller class and method, with the caller preceding the API. It keeps
-only the current origin-tree branch and the matched call-site identities in
-memory. If multiple reported callers precede the API, the nearest one wins; a
-nested tracked API ends the caller search so delegated JDK calls do not cover a
-different API with the same method name. Line-based matching stays the primary
-path and is unchanged for jars that carry line information.
+`generateLibraryStats` also fails when that build fails, so a failed build
+never reaches the stats as a figure (§FS-contribution-contract.3). It
+writes `N/A` only for a figure that cannot exist: the whole `libraryCoverage`
+when the library JARs hold no bytecode for JaCoCo to instrument, and one metric
+the JaCoCo report has no counter for, such as `line` for classes without line
+numbers. Without bytecode, `dynamicAccess` is `0/0`, as it is for a library
+without dynamic-access calls.
+
+A caller that has already listed the call sites can skip that native build.
+With `-Ptck.dynamicAccess.callSites=<dir>` naming a copy of an earlier
+`dynamic-access` output, the task runs `jacocoCodeCoverageReport` and
+correlates the fresh JaCoCo report against the copy; the only other build it
+starts is the agent run of §AR-test-harness.8.1, when the copy lists a site that
+line matching cannot decide. The tracking build preserves the library JARs
+whole, so the call sites depend only on the library, and a copy taken before
+more tests were written still lists every site; a copy that does not exist
+fails the task like a missing native output
+(§forge/AR-forge-workflow-pipeline.4.2).
 
 The code-coverage extension suite lives at the tracked
 `code-coverage-improvement/` directory inside a coordinate's test project
@@ -253,12 +201,22 @@ This keeps broad coverage tests separate from metadata-generation tests while
 reusing the coordinate's dependencies and build configuration
 (§forge/AR-code-coverage-improvement.4.1).
 
-JaCoCo coverage reports analyze only the coordinate's unclassified main JAR;
-classified artifacts such as upstream test JARs stay on the execution classpath
-but never contribute classes to the coverage denominator. `generateLibraryStats`
+JaCoCo coverage reports analyze only the coordinate's main JAR: the
+unclassified one, or, when the coordinate's version names a published variant
+by suffix, the JAR classified as that suffix. `org.ehcache:ehcache:3.10.8-jakarta`
+resolves module version `3.10.8` through its Jakarta capability, and its only
+JAR is `ehcache-3.10.8-jakarta.jar`. Other classified artifacts, such as
+upstream test JARs, stay on the execution classpath but never contribute
+classes to the coverage denominator. `generateLibraryStats`
 uses the combined `jacocoCodeCoverageReport`, so newly added regular tests and
 tracked code-coverage extension tests are reflected in the committed
 `libraryCoverage` line, instruction, and method statistics.
+
+The stats and coverage-report tasks stream the JaCoCo XML report and keep only
+what they read from it, never a DOM of the whole report: the report has a
+`<line>` element for every source line, so the report of a large library
+reaches tens of MB (58 MB for `it.unimi.dsi:fastutil:8.1.1`), and a DOM of
+about nine times that exhausted the Gradle daemon heap.
 
 `nativeTestPGOSampling` builds with `--pgo-instrument` and `--pgo-sampling`
 together, so one run yields exact branch and receiver counters beside the
@@ -279,3 +237,46 @@ reported as applied.
 task, so a profile from a failing native suite cannot be accepted. Samples and
 counters are guidance only; JaCoCo remains the coverage metric
 (§forge/AR-code-coverage-improvement.4.2).
+
+### 8.1 Dynamic-access sites line matching cannot decide
+
+Dynamic-access coverage marks a call site covered when its stack frame carries a
+source line and JaCoCo covered that line; a line JaCoCo reports as missed leaves
+the site uncovered. Line matching cannot decide two kinds of site, which stay in
+the denominator because Native Image needs metadata for them:
+
+- a frame without a line number, as in jars compiled without a
+  `LineNumberTable` (`Unknown Source`);
+- a frame in a method JaCoCo filtered out of an analyzed class: the report has a
+  `<class>` element for the frame's class, but none of its `<method>` elements
+  carries the frame's method name. JaCoCo filters synthetic methods, such as the
+  `class$` helper through which javac before Java 5 resolved a class literal
+  with `Class.forName`. The rule looks at the method, not the line, so it holds
+  even where the helper shares its line number with another method's code and
+  JaCoCo reports that line.
+
+A frame whose class has no `<class>` element comes from a class JaCoCo never
+analyzed, such as one in an upstream test JAR or another artifact kept off the
+coverage denominator (§AR-test-harness.8). It stays decided by its line.
+
+Only when the report has an undecided site does the harness collect
+`native-image-agent` configuration origins from a JVM `test` run over the
+regular and extension suites, the suites the combined JaCoCo report measures,
+and fall back, for those sites alone, to matching the complete origin path
+against the statically reported call sites. The harness streams the agent's
+compressed origin tree and marks such a site covered when the same path
+contains both its exact tracked API and its caller class and method, with the
+caller preceding the API. It keeps only the current origin-tree branch and the
+matched call-site identities in memory. If multiple reported callers precede the
+API, the nearest one wins; a nested tracked API ends the caller search so
+delegated JDK calls do not cover a different API with the same method name.
+
+That match names a tracked API, a class and a method name, not a call site, so
+it cannot tell two sites of one method, or two overloads, apart. Agent evidence
+is therefore refused for an undecided site when a line-decided site has the same
+tracked API, class and method name: the site stays uncovered and does not count
+as undecided. When an undecided site exists and the agent run fails or writes no
+origins, the stats or coverage-report task fails instead of reporting those
+sites as uncovered. Confining the fallback to filtered methods keeps undecided
+sites rare, so few libraries pay for the extra JVM run, whether in stats
+generation or in a stored-call-sites correlation.

@@ -30,7 +30,7 @@ class JnatsTest {
     @BeforeAll
     public void init() throws IOException {
         System.out.println("Starting NATS ...");
-        process = new ProcessBuilder("docker", "run", "--rm", "-p", "4222:4222", "nats:2.15.1").inheritIO().start();
+        process = new ProcessBuilder("docker", "run", "--rm", "-p", "4222:4222", "nats:2.15.2").inheritIO().start();
 
         waitUntil(() -> {
             openConnection().close();
@@ -48,8 +48,6 @@ class JnatsTest {
         }
     }
 
-    // not using Awaitility library because of `com.oracle.svm.core.jdk.UnsupportedFeatureError: ThreadMXBean methods` issue
-    // which happens if a condition is not fulfilled when a test is running in a native image
     private void waitUntil(Callable<Boolean> conditionEvaluator, int timeoutSeconds, int sleepTimeSeconds) {
         Exception lastException = null;
 

@@ -45,6 +45,12 @@ it, so a host that broke during the loop cannot claim and fail its way through
 the queue. Every third run, and whenever no issue can be claimed, it reviews
 the open real-use pull requests (§FS-real-use-test-generation.4).
 
+Every run and review sees the environment CI runs the suite in: the `C.UTF-8`
+locale and the `UTC` time zone, whatever the host's own. A scenario that holds
+only under the host's default locale or time zone is not reproducible
+(§root/FS-repository-functional-spec.6), and on the host it fails while an
+agent of the run can still fix it, instead of in CI after publication.
+
 ## 2. Phases
 
 ### 2.1 Prepare
@@ -115,9 +121,10 @@ each only when the one before did not make the native run pass.
      errors. Metadata is never passed as an option, because the test-local
      file holds it. This overrides the flag rule of §root/FS-test-contract.2.7
      (§FS-real-use-test-contract.3).
-   - A scenario neither saves is deleted, whole: one that generates bytecode
-     or defines classes at run time (§root/FS-test-contract.4.5) at once, and
-     one whose failure survives the option attempts then.
+   - A scenario neither saves is deleted, whole: one that generates bytecode,
+     defines classes, or relinks a call site at run time
+     (§root/FS-test-contract.4.5) at once, and one whose failure survives the
+     option attempts then.
 
    It edits nothing else. Its report lists the entries it added, each option
    it added with the failure it fixes, and each scenario it deleted with the
@@ -185,8 +192,10 @@ stops. It takes them oldest first, so the longest wait is served first, and
 stops once it has reviewed three, so a review never holds the queue for long;
 a pull request it skips does not count.
 
-It skips a pull request that is already approved, and one that another review
-holds. A review holds a pull request by marking it `in-review` before its
+It skips a pull request that is already approved, one that another review
+holds, and one labeled `graalvm-bug`, which waits on a GraalVM defect no
+review can fix until a maintainer releases it (§root/FS-graalvm-blocked-work.2).
+A review holds a pull request by marking it `in-review` before its
 agent starts and clearing the mark once the agent has stopped. A mark set more
 than three hours ago belongs to a review that died, and the next review takes
 the pull request over.

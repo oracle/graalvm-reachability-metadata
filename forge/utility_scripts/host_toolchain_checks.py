@@ -3,7 +3,7 @@
 # You should have received a copy of the CC0 legalcode along with this
 # work. If not, see <http://creativecommons.org/publicdomain/zero/1.0/>.
 
-"""Installed-tooling checks: required executables, grype, the Gradle wrapper, selected agent backends, and Docker."""
+"""Installed-tooling checks: required executables, grype, rhei, the Gradle wrapper, selected agent backends, and Docker."""
 
 from __future__ import annotations
 
@@ -12,19 +12,20 @@ from typing import Sequence
 
 from ai_workflows.agents.agent_runtime import default_agent_for_backend
 from utility_scripts.host_probes import (
+    agent_provider_host,
     check_pi_authentication,
-    codex_doctor_provider_status,
-    codex_unattended_policy_status,
     first_output_line,
     parse_gradle_version,
     parse_grype_version,
-    resolve_codex_state_root,
+    parse_rhei_version,
     resolve_executable,
     resolve_gradle_state_root,
     run_command,
 )
 
 REQUIRED_GRYPE_VERSION = "0.104.0"
+# The release whose plan language the Rhei templates use (§FS-forge-host-requirements).
+REQUIRED_RHEI_VERSION = "0.6.1"
 
 
 class ToolchainChecks:
@@ -41,11 +42,9 @@ class ToolchainChecks:
             setup_command = (self.setup_family, self.setup_agent)
             if setup_command not in selected_agent_commands:
                 selected_agent_commands.append(setup_command)
-        if self.requirements.issue_work:
-            for requirement in self.test_requirements:
-                test_command = (requirement.family, requirement.agent)
-                if test_command not in selected_agent_commands:
-                    selected_agent_commands.append(test_command)
+        review = self.review_role
+        if review is not None and (review.family, review.agent) not in selected_agent_commands:
+            selected_agent_commands.append((review.family, review.agent))
         tool_specs: tuple[tuple[str, str, bool, tuple[str, ...]], ...] = (
             ("Python", self.python_bin, True, ("--version",)),
             ("git", "git", True, ("--version",)),
@@ -65,6 +64,7 @@ class ToolchainChecks:
             self._check_tool(name, command, required, version_args)
 
         self._check_grype()
+        self._check_rhei()
         self._check_gradle_wrapper(any_work)
 
     def _check_grype(self) -> None:
@@ -92,6 +92,27 @@ class ToolchainChecks:
             result.returncode == 0 and installed == REQUIRED_GRYPE_VERSION,
             f"path={resolved}; current={installed or '<unresolved>'}; required={REQUIRED_GRYPE_VERSION}",
             "Install grype 0.104.0 and ensure that version is first on PATH.",
+        )
+
+    def _check_rhei(self) -> None:
+        resolved = resolve_executable("rhei")
+        install_hint = (
+            f"Install rhei {REQUIRED_RHEI_VERSION} from "
+            f"https://github.com/agent-grounds/rhei/releases/tag/v{REQUIRED_RHEI_VERSION} "
+            "and ensure that version is first on PATH."
+        )
+        if resolved is None:
+            self._add("tool", "rhei", True, False, f"current=missing; required={REQUIRED_RHEI_VERSION}", install_hint)
+            return
+        result = run_command([resolved, "--version"], self.environment)
+        installed = parse_rhei_version(f"{result.stdout}\n{result.stderr}")
+        self._add(
+            "tool",
+            "rhei",
+            True,
+            result.returncode == 0 and installed == REQUIRED_RHEI_VERSION,
+            f"path={resolved}; current={installed or '<unresolved>'}; required={REQUIRED_RHEI_VERSION}",
+            install_hint,
         )
 
     def _check_gradle_wrapper(self, required: bool) -> None:
@@ -180,21 +201,11 @@ class ToolchainChecks:
                 self.setup_provider,
             ),
         ]
-        roles.extend(
-            (
-                (
-                    f"test ({requirement.strategy_name})"
-                    if requirement.strategy_name
-                    else "test"
-                ),
-                requirement.family,
-                requirement.agent,
-                requirement.model,
-                self.requirements.issue_work,
-                requirement.provider,
+        review = self.review_requirement
+        if review is not None:
+            roles.append(
+                ("review", review.family, review.agent, review.model, self.requirements.review_work, None)
             )
-            for requirement in self.test_requirements
-        )
         for role, backend, agent, model, required, provider in roles:
             if not required:
                 self._add("agent", f"{role} role", False, None, "not required by this run")
@@ -218,6 +229,9 @@ class ToolchainChecks:
                 ready,
                 f"backend={backend}; model={model}; {detail}",
                 f"Authenticate `{executable}` for model `{model}` before starting Forge.",
+                # A login that cannot refresh while its provider is down is the outage's failure.
+                # §FS-forge-host-requirements.1
+                transient=not ready and self._endpoint_down(agent_provider_host(backend, model, provider)),
             )
 
     def _selected_agent_authentication(
@@ -230,54 +244,8 @@ class ToolchainChecks:
         """Run a backend-specific authentication probe that never invokes a model."""
         if backend == "pi":
             return check_pi_authentication(model, self.environment, agent, provider)
-        if backend == "codex":
-            result = run_command([agent, "login", "status"], self.environment)
-            return result.returncode == 0, first_output_line(result) or "codex login status failed"
-        if backend == "claude-code":
-            result = run_command([agent, "auth", "status", "--json"], self.environment)
-            return result.returncode == 0, first_output_line(result) or "claude auth status failed"
-        result = run_command([agent, "auth", "list"], self.environment)
-        return result.returncode == 0, first_output_line(result) or "opencode auth list failed"
-
-    def _check_codex(self) -> None:
-        if not self.requirements.issue_work:
-            self._add("agent", "Codex recovery", False, None, "not required by this run")
-            return
-        if resolve_executable("codex") is None:
-            self._add("agent", "Codex recovery", True, False, "Codex is unavailable", "Install and authenticate Codex.")
-            return
-
-        login = run_command(["codex", "login", "status"], self.environment)
-        self._add(
-            "agent",
-            "Codex authentication",
-            True,
-            login.returncode == 0,
-            first_output_line(login) or "codex login status returned no output",
-            "Run `codex login` before starting Forge.",
-        )
-
-        doctor = run_command(["codex", "doctor", "--json"], self.environment, timeout=30)
-        provider_ok, doctor_detail = codex_doctor_provider_status(doctor.stdout)
-        self._add(
-            "agent",
-            "Codex provider network",
-            True,
-            provider_ok,
-            doctor_detail,
-            "Allow Codex provider HTTPS/WebSocket access; run `codex doctor --json` for the complete diagnosis.",
-        )
-
-        compatible, policy_detail = codex_unattended_policy_status(resolve_codex_state_root(self.environment))
-        self._add(
-            "agent",
-            "Codex unattended command permissions",
-            True,
-            compatible,
-            policy_detail,
-            "Forge Codex recovery requires approval policy `never` and sandbox `workspace-write`; "
-            "change the managed Codex requirements or replace the remaining Codex recovery lane.",
-        )
+        result = run_command([agent, "auth", "status", "--json"], self.environment)
+        return result.returncode == 0, first_output_line(result) or "claude auth status failed"
 
     def _check_docker(self) -> None:
         if not self.requirements.build_work:

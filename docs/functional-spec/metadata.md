@@ -39,7 +39,7 @@ would otherwise miss, and must never change how a consumer's code runs
   `library-and-framework-list`) used for offline validation; also packaged into
   the release.
 
-### `not-for-native-image` index entries
+### 1.1 `not-for-native-image` index entries
 
 An `index.json` may instead be a single-element array whose one entry sets
 `not-for-native-image: true`, with a required `reason` and an optional
@@ -61,6 +61,11 @@ native-build-tools loads no metadata for such a coordinate.
   type (§FS-repository-functional-spec.5.1). No build-time-initialization
   directives, library patches, or `Feature` classes ship here
   (§FS-repository-functional-spec.3).
+- **A condition names its host class, never a hidden lambda class.** The agent can
+  record a JVM hidden lambda class (`Host$$Lambda/0x…`) as the reached type. A
+  hidden class cannot be named, so Native Image never matches it; metadata
+  generation rewrites such a condition to its host class and drops entries that
+  the rewrite makes identical. The agent defect is §graal/GR-80926.
 - **Schema semver tracks the native-build-tools contract.** The
   `reachability-metadata` and `metadata-library-index` schemas follow semver
   against that contract: **minor and patch bumps stay backward-compatible** with
@@ -74,7 +79,24 @@ native-build-tools loads no metadata for such a coordinate.
   `validateIndexFiles` and `checkMetadataFiles` (§AR-test-harness.2) and the
   matching CI workflows (§AR-repository-ci).
 
-### Test-only metadata is kept out of the shipped metadata
+**Known problem: resource bundles lose their condition.** In conditional mode,
+which `generateMetadata` uses, the Native Image agent writes a `bundle` entry
+without the `typeReached` condition it inferred, while the `glob` entries from
+the same `ResourceBundle.getBundle` call keep theirs: the agent files the bundle
+under the inferred condition but prints the condition of its original,
+unconditional bundle record. It shows as a `bundle` with no `condition` beside
+conditional `.properties` globs of the same base name, such as
+`{"bundle": "javadoc-report"}` beside a `javadoc-report.properties` glob reached
+on `JavadocReport`. Generation puts the condition back (§FS-metadata.2.3), but
+many bundles shipped before it did are unconditional, against the first
+invariant, and `checkMetadataFiles` does not reject them. Regenerating does not
+repair them: its merge with the shipped file is a union, so the shipped
+unconditional entry stays beside the restored one. The agent defect is
+§graal/GR-80923; its effect on this repository is tracked in
+[#11294](https://github.com/oracle/graalvm-reachability-metadata/issues/11294)
+and [#11287](https://github.com/oracle/graalvm-reachability-metadata/issues/11287).
+
+### 2.1 Test-only metadata is kept out of the shipped metadata
 
 Tests routinely need reachability metadata for their *own* helper types — the
 test classes, fixtures, and resources that exercise the library — but those
@@ -88,17 +110,25 @@ test project's
 The shipped metadata therefore stays free of test-only types, while the test
 native image still loads everything it needs from its own resources.
 
-### Foreign conditions are routed to supported owners
+### 2.2 Foreign conditions are routed to supported owners
 
 Native tracing can observe an entry whose `condition.typeReached` belongs to a
 different artifact than the coordinate under test. After `checkMetadataFiles`
 reports such an entry outside the source artifact's `allowed-packages`, the
 metadata finalization flow invokes deterministic ownership routing before any
-allowed-package repair. The router resolves the tested library's runtime
-dependency closure and locates `typeReached` in the runtime-visible view of
-those JARs. It may move the entry only when exactly one resolved dependency
-coordinate owns the class and that exact dependency version is listed in the
-owner's metadata index with a compatible `allowed-packages` entry.
+allowed-package repair. The router resolves the test project's runtime
+classpath: the tested library's dependency closure plus the dependencies the
+test project's build file declares and their closures, without the test
+project's own classes. An entry is active only when its condition class is
+reached, so the JAR holding that class owns it, and a published POM can omit an
+optional dependency that the build file then declares. What the harness adds
+itself, such as the test framework, is not a candidate owner, even when the
+build file repeats it, unless the closure of the tested library or of another
+declared dependency reaches it: an entry traced while testing another library
+must not move into the framework's shipped metadata. The router locates `typeReached` in the runtime-visible view of those JARs. It
+may move the entry only when exactly one resolved dependency coordinate owns
+the class and that exact dependency version is listed in the owner's metadata
+index with a compatible `allowed-packages` entry.
 
 The resolved dependency version, rather than the source artifact's version,
 selects the destination. When it sits inside a shared metadata bucket, the task
@@ -118,10 +148,44 @@ foreign, and `checkMetadataFiles` remains the independent, read-only enforcement
 gate rerun after a successful relocation.
 §FS-repository-functional-spec.5.1
 
+### 2.3 Generation restores the conditions the agent drops from resource bundles
+
+The agent defect behind the known problem above (§graal/GR-80923) loses only
+the printed condition: the agent still infers one for each bundle request and
+keeps a separate bundle record per inferred condition, which is why its output
+repeats the same unconditional `bundle`. Generation therefore takes the
+conditions from the agent's own evidence instead of guessing them. Before the
+agent's per-run call trees are discarded, the test run keeps a copy of every one
+of them in which each bundle request stands in as a resource glob, whose
+condition the agent prints correctly. Once the agent output is merged, the copy
+is merged the same way, from the same trees and with the same filters, since
+the merge attributes an entry by comparing a method's calls across all of them.
+Each unconditional `bundle` is then replaced by one entry per condition derived
+for its name, keeping its other fields. The `.properties` globs beside a
+bundle are not that evidence: the JDK looks up those files only when a bundle
+is not yet cached, so a bundle requested under several conditions leaves its
+globs under one of them, and one requested through a shared helper leaves them
+on the helper's first caller rather than on the helper.
+
+The restoration never invents a condition and never drops an entry. A bundle
+that no user code requested, so that no `typeReached` can be derived for it,
+fails generation with a message that names the bundle and the agent defect, and
+a run whose call trees were not kept fails with a message that says so;
+metadata with an unconditional bundle is never written. When the agent prints
+the condition itself there is nothing to restore and the step changes nothing.
+The step is removed once the fix reaches the GraalVM that CI runs
+(§PRCPL-graalvm-workaround-tickets.4). Bundles already shipped without a
+condition are outside this step.
+
 ## 3. Provenance
 
 No file here is hand-trusted: each metadata entry is justified by a test in the
-`tests/` suite (§FS-tests, §GOAL-tested-metadata) and is added or updated only
+`tests/` suite (§FS-tests, §GOAL-tested-metadata) and is added or updated
 through the harness authoring tasks (§AR-test-harness.5) by a human contributor
-or by Forge (§forge/FS-forge-functional-spec). Coverage grows without weakening
-what already ships (§GOAL-protect-shipped-metadata).
+or by Forge (§forge/FS-forge-functional-spec). The one exception is an entry the
+test contract lets a run add by hand: the exact registration `nativeTest` still
+reports missing after `generateMetadata` has run, or a reporter-requested need
+generation missed, each with a `typeReached` condition inside the
+`allowed-packages` and justified by the test that fails without it
+(§FS-test-contract.2.7). Coverage grows without weakening what already ships
+(§GOAL-protect-shipped-metadata).
