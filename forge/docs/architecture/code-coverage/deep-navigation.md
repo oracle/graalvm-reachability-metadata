@@ -100,8 +100,9 @@ a caller that never ran leaves it judging code that never executed, with no
 fork or dispatch to name. Route search therefore never continues out of an
 uncovered method, and only a covered method may make the last call.
 
-The covered prefix is the shortest one from a sampled frame or, when no
-sampled frame joins, from a public API inventory entry JaCoCo reports covered,
+Without recorded contexts, the covered prefix is the shortest one from a
+sampled frame or, when no sampled frame joins, from a public API inventory
+entry JaCoCo reports covered,
 and it governs routing and ranking only. It may be any length: no method on it
 is JaCoCo-uncovered, so it only shows the agent how existing tests reach the
 caller. Only a route with an observed stack enters the agent prompt: that
@@ -114,7 +115,9 @@ When the profile carries recorded calling contexts
 starts at a recorded stack whose innermost frame is a covered caller of the
 target. The stack is exact evidence of how a test reaches that caller, so the
 only static step left is the uncovered call itself; no static hop stands in for
-a call nobody saw. A target usually has several covered callers, and each
+a call nobody saw. A step after it that stays inside the callee's source-level
+method, such as a factory stub reaching its constructor, is free, as in sampled
+route search, so the constructor is routed by the same stack. A target usually has several covered callers, and each
 caller several recorded stacks; the one shown is the shortest: the fewest
 library frames from the innermost test frame — or from the outermost library
 frame, when the stack holds no test frame — down to the caller, and a stack
@@ -141,7 +144,9 @@ was recorded — a caller the compiler cannot probe, or one JaCoCo covers that
 the native run never entered — keeps that route there, and enters the prompt
 once a later run records a stack into one of its callers. A profile without the
 section still prompts sampled routes, and the report carries a caveat saying so,
-so a run on a toolchain that cannot record is never silently a lesser one.
+so a run on a toolchain that cannot record is never silently a lesser one. A
+profile whose recorded stacks route no target, because none ends in a covered
+method the graph knows, leaves the prompt empty, and its caveat says that too.
 
 `Observed` is one chain: every frame of the group's stack — its recorded
 stack, or for a sampled group its most frequent sampled stack — from the test

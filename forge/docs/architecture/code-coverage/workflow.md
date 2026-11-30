@@ -1064,7 +1064,8 @@ A code coverage improvement run is successful only when all of these hold:
   uncovered, or unknown status.
 - A prompted route's only uncovered method is its target, called from a method
   JaCoCo reports covered (§AR-code-coverage-deep-navigation.2). Distance is the
-  shortest such route from a sampled frame; every other ranking preference
+  shortest such route from a recorded stack, or from a sampled frame when the
+  profile records none; every other ranking preference
   only breaks equal-distance ties (§AR-code-coverage-deep-navigation.2.2).
 - Full JSON retains every deep target and path record. Prompt Markdown contains
   at most 200 actionable methods and uses compact `Observed` /
