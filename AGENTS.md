@@ -313,12 +313,16 @@ Both errors are GraalVM defects:
 When a Forge run you run or monitor labels an issue `human-intervention` and its
 comment shows a GraalVM signal, take it to a ticket yourself:
 
-1. Check every error, the primary one and each `Suppressed:` one, against the
-   signals of §FS-graalvm-blocked-work.1; stop if none shows one.
+1. Read the failing state's full log under
+   `forge/runs/forge-<issue>-<attempt>/runtime/logs/`: the comment quotes only a
+   bounded excerpt, which can cut off the `Suppressed:` errors. Check every
+   error, the primary one and each `Suppressed:` one, against the signals of
+   §FS-graalvm-blocked-work.1; stop if none shows one.
 2. Search `oracle/graal` issues for each error that does. If the error that
-   fails the build is already reported, comment on that issue with this case:
-   the library, the error, and the GraalVM version the run failed on. An error
-   that only comes with the failure, like oracle/graal#14823's, needs nothing.
+   fails the build is already reported, comment on that issue with this case,
+   unless it already names this library: the library, the error, and the
+   GraalVM version the run failed on. An error that only comes with the
+   failure, like oracle/graal#14823's, needs nothing.
 3. For an error no issue reports, reproduce the failure on the latest GraalVM GA
    and EA the host gate uses. If it fails on either, file an `oracle/graal`
    issue with the error, the versions it fails and passes on, and the steps
@@ -328,7 +332,9 @@ comment shows a GraalVM signal, take it to a ticket yourself:
    issue `graalvm-bug` and declare it in one comment that opens with both
    tickets, as in `This is blocked on a GraalVM defect: oracle/graal#<n>
    (GR-<n>).`, then gives the error, the versions, and the steps that
-   reproduce it.
+   reproduce it. `GR-<n>` is the key of the Jira ticket the issue is mirrored
+   to, numbered apart from GitHub (oracle/graal#14799 is GR-80923), and only
+   Jira shows it: write `GR ticket pending` until a maintainer adds it.
 
 An agent that cannot file the ticket labels the item `human-intervention` and
 quotes the evidence instead. A workaround cites the ticket, so it can be
