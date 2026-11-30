@@ -30,16 +30,20 @@ catch: an image built with calling-context recording records every distinct
 stack that reaches the entry of a library method, inlined frames included, and
 counts it exactly. A stack that ran once is recorded once. It proves the whole
 chain from the test into the method, so a route that starts from one needs no
-static hop to reach its caller (§2). A profile without the section keeps sampled
-routes; the section is optional evidence, never a gate.
+static hop to reach its caller (§AR-code-coverage-deep-navigation.2). A profile
+without the section keeps sampled routes; the section is optional evidence,
+never a gate.
 
 ### 1.1 One build, one run
 
 The PGO lane's native test image is built with `--pgo-instrument` and
-`--pgo-sampling` together, and one run of the suite dumps one `.iprof` that
-carries both the sampled and the instrumented sections. The call-tree CSVs come
-from the same build, so the static graph, the samples, and the counters always
-describe the same image. The instrumented run is slower than a sampled one;
+`--pgo-sampling` together, plus `-H:+PGOCallingContexts` wherever the selected
+`native-image` lists that option, and one run of the suite dumps one `.iprof`
+that carries the sampled, the recorded, and the instrumented sections. A
+toolchain without the option builds without it and its profile has no
+`callingContexts` section, so the run keeps sampled routes
+(§AR-code-coverage-deep-navigation.1) rather than failing. The call-tree CSVs come from the same build, so the static graph, the
+samples, the recorded stacks, and the counters always describe the same image. The instrumented run is slower than a sampled one;
 next to a native build that already takes minutes, one slower run per deep pass
 is an acceptable price for exact counts.
 
@@ -105,7 +109,8 @@ stack is the evidence the agent follows, and a public-entry route has none to
 show. Public-entry routes stay ranked in the JSON report and enter the prompt
 once a later run observes a frame on their covered prefix.
 
-When the profile carries recorded calling contexts (§1), a target's route
+When the profile carries recorded calling contexts
+(§AR-code-coverage-deep-navigation.1), a target's route
 starts at a recorded stack whose innermost frame is a covered caller of the
 target. The stack is exact evidence of how a test reaches that caller, so the
 only static step left is the uncovered call itself; no static hop stands in for
@@ -114,9 +119,19 @@ caller several recorded stacks; the one shown is the shortest: the fewest
 library frames from the innermost test frame — or from the outermost library
 frame, when the stack holds no test frame — down to the caller, and a stack
 with a test frame before one without. Equal lengths break on the higher reach
-count of the call into the target (§3), then the higher record count, then the
+count of the call into the target (§AR-code-coverage-deep-navigation.3), then
+the higher record count, then the
 canonical ids of the caller and of the stack. A recorded route shows its own
 stack rather than a most frequent one, and says how many times it ran.
+
+Both rules classify a stack's frames the way `Observed` does: a frame is a test
+frame when its source file exists in a test suite, and a library frame when its
+declaring type belongs to the library — to the library method list, when the
+run supplies one. A JDK, dependency, framework, or synthetic frame between them
+is neither and adds nothing to the distance. A class name never decides: a
+coverage test need not end in `Test`, and a library may ship a type that does,
+so a name-based guess would measure from the wrong frame and pick a different
+stack.
 
 A profile that carries recorded contexts prompts recorded routes only. A
 sampled route would show a chain with a static hop nobody saw, which is the
@@ -152,10 +167,11 @@ body or only the generated class that runs it. A test frame carries its line,
 `flushes() (line 8)`, and the group names each test file under the chain,
 relative to the indexed test project the prompt states once near its top. A
 frame is a test frame when its source file exists in a test suite, not by its
-package, since a coverage test may live in a test-only package. The stack is
-the most frequent one with a test frame that reaches the group, whichever suite
-the test is in: the test that drives the code most is the one to start from. A
-group whose samples have no test frame starts the chain at the stack's
+package, since a coverage test may live in a test-only package. A recorded
+group shows its route's stack. A sampled group shows the most frequent sampled
+stack with a test frame that reaches it, whichever suite the test is in: the
+test that drives the code most is the one to start from. Either chain starts at
+the stack's outermost test frame, or, when the stack holds none, at its
 outermost library frame.
 
 A test frame's line comes from the sample's bci through the line table of the
@@ -182,7 +198,8 @@ as not present in the current graph. A target present in the graph without such
 a route remains in the full JSON report as a no-route candidate: it lies more
 than one uncovered call past executed code, and becomes routable once a pass
 covers a caller. Neither condition changes its JaCoCo status, and only targets
-routed from a sampled frame enter the agent prompt. On a kafka-streams 3.6.2 replay the earlier
+routed from an observed stack — a recorded one, or a sampled one when the
+profile records none — enter the agent prompt. On a kafka-streams 3.6.2 replay the earlier
 rule, which let a route cross uncovered methods, routed 907 internal targets,
 622 of them through an uncovered method and 658 classified `no-fork`; this rule
 routes 250 internal and 314 public targets, 45 of them `no-fork`, while
@@ -191,7 +208,7 @@ routes 250 internal and 314 public targets, 45 of them `no-fork`, while
 The prompt navigation stays compact and groups paths that share a divergence:
 
 ```text
-Observed:
+Observed (recorded, ran 3 times):
 JsonApiTest.readsObjects() (line 31) → readAll() (line 52) → JsonApi.read(...) → Parser.parse(...) → parseJson(...)
 Test file: src/test/java/com/example/JsonApiTest.java
 
@@ -205,7 +222,8 @@ Branches not taken:
     branch 3 at line 45: parseXML(...) at line 45
 ```
 
-`Observed` is sampled guidance only. Every `Uncovered paths` target is
+`Observed` is guidance only: it shows how the suite already reaches the
+divergence, never what is covered. Every `Uncovered paths` target is
 uncovered according to exact JaCoCo evidence. The agent must reach internal
 methods through the shown public behavior rather than invoke implementation
 methods directly.

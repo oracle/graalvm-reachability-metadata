@@ -231,7 +231,11 @@ builds sample at a fixed period and reject the option, which only development
 builds provide, so passing it unconditionally fails every sampling build there. On a toolchain without the option the
 default period is silently omitted, and a non-default `pgoSamplingPeriodMicros`
 fails the build, because a period the toolchain cannot honour must not be
-reported as applied.
+reported as applied. `-H:+PGOCallingContexts`, which records every stack into
+a library method, is passed by the same probe and is likewise omitted where
+`native-image` does not list it: the recorded stacks are optional evidence, so
+a toolchain without them yields a profile Forge routes from sampled stacks
+(§forge/AR-code-coverage-deep-navigation.1.1).
 `runNativeTestPGO` depends on that build and dumps the profile through
 `-XX:ProfilesDumpFile=<absolute path>`. A nonzero profiled-image exit fails the
 task, so a profile from a failing native suite cannot be accepted. Samples and
