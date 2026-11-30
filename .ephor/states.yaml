@@ -205,9 +205,10 @@ states:
          infrastructure: find or open one issue per defect, then comment on
          the PR naming it. Otherwise comment the rule at issue, what you tried
          and what you could not decide. When the evidence is a GraalVM
-         defect — a builder-internal `VMError`, `HostedError` or
-         `shouldNotReachHere`, or forbidden metadata the agent emits on every
-         generation (`FS-graalvm-blocked-work.1`) — say so with the evidence
+         defect — the builder failing inside its own code rather than
+         reporting the code it builds, whatever the exception's type, or
+         forbidden metadata the agent emits on every generation
+         (`FS-graalvm-blocked-work.1`) — say so with the evidence
          quoted, so a maintainer files the GraalVM ticket and adds
          `graalvm-bug`. Start every
          escalation comment with an @-mention of the GitHub account running

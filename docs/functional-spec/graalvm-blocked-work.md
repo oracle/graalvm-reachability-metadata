@@ -21,20 +21,42 @@ links the `oracle/graal` GitHub issue and names the GraalVM ticket key,
 they are the only way to learn when the wait is over.
 
 Whoever finds the blocker declares it. Where no ticket exists, a maintainer
-opens one: tickets are filed as `oracle/graal` issues and mirrored to Jira. An
-agent or automation that cannot open a ticket labels the item
-`human-intervention` and quotes the evidence that GraalVM is at fault, so a
-maintainer files the ticket and adds `graalvm-bug` without re-deriving the
-diagnosis.
+opens one, or the agent that runs or monitors Forge does: tickets are filed as
+`oracle/graal` issues and mirrored to Jira. When a Forge run labels an issue
+`human-intervention` on a GraalVM signal, that agent takes it to a ticket
+without waiting for a maintainer to read the comment. It first searches
+`oracle/graal` for an issue that reports the same defect; when one exists, it
+adds this case to that issue as a comment instead of filing a duplicate.
+Otherwise it reproduces the failure on the latest GraalVM GA and EA, and files
+an issue only when the failure reproduces, naming the versions it fails and
+passes on: a public issue rests on a failure the current GraalVM still shows,
+and one that passes on both may already be fixed. An agent or automation that
+cannot open a ticket labels the item `human-intervention` and quotes the
+evidence that GraalVM is at fault, so whoever files the ticket and adds
+`graalvm-bug` need not re-derive the diagnosis.
 
 The evidence points at GraalVM when it shows either signal:
 
-- a builder-internal `VMError`, `HostedError` or `shouldNotReachHere` from
-  `native-image`: the builder failing inside itself rather than reporting the
-  code it builds;
+- the builder failing inside its own code rather than reporting the code it
+  builds: a `VMError`, `HostedError` or `shouldNotReachHere` from
+  `native-image`, or an error the builder reports as unexpected whose stack
+  runs through its own code, such as a `NoClassDefFoundError` it lets escape
+  for a class whose absence it tolerates elsewhere;
 - metadata the rules forbid (§FS-repository-functional-spec.5.1) that the
   Native Image agent emits on every generation; the report quotes the entry and
   the rule it breaks.
+
+Every error a failed build reports is judged by what it says, not by where it
+appears: the primary error and each one reported beneath it as `Suppressed:`
+may each be a GraalVM defect, and each that shows a signal is searched for in
+`oracle/graal`, then reproduced and filed when no issue reports it. Only the
+error that makes the build fail blocks the item; one that merely accompanies
+the failure blocks nothing.
+[oracle/graal#14823](https://github.com/oracle/graal/issues/14823) is why:
+it attaches `HostedError: Reflection metadata cannot be queried before analysis
+is complete` to every failed analysis, whatever made it fail, so holding items
+on it would hold every native failure, while the error beside it still decides
+the item and may be a GraalVM defect of its own.
 
 A missing registration, an `UnsupportedFeatureError`, or a failure only a
 forbidden flag (§FS-test-contract.2.7.2) would silence is not a GraalVM defect:

@@ -272,13 +272,73 @@ last workaround citing it.
 ## Work blocked on GraalVM
 
 An issue or pull request stuck on a GraalVM or Native Image defect carries
-`graalvm-bug` and links the `oracle/graal` issue and the `GR-<n>` ticket; an
-agent that cannot file the ticket labels the item `human-intervention` and
-quotes the evidence (§FS-graalvm-blocked-work.1). Declare it in one comment that
-opens with both, as in `This is blocked on a GraalVM defect: oracle/graal#<n>
-(GR-<n>).`, then gives the error, the GraalVM versions it fails and passes on,
-and a reproducer. A workaround cites the ticket, so it can be removed once the
-fix reaches CI's GraalVM (§FS-graalvm-blocked-work.3).
+`graalvm-bug` and links the `oracle/graal` issue and the `GR-<n>` ticket
+(§FS-graalvm-blocked-work.1).
+
+A failed build can report more than one error: the primary one, and others
+printed beneath it as `Suppressed:`. Judge each by what it says, not by where it
+appears, and check each one that points at GraalVM against `oracle/graal`. For
+example, the dynamic-access build of `com.hazelcast:hazelcast:5.5.0` fails with:
+
+```
+The build process encountered an unexpected error:
+java.lang.NoClassDefFoundError: jakarta/jms/Connection
+    at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+    ...
+    at java.base/java.io.ObjectStreamClass.lookup(ObjectStreamClass.java:227)
+    at ...SerializationBuilder.registerIncludingAssociatedClasses(SerializationFeature.java:277)
+    at ...PreserveOptionsSupport.lambda$registerPreservedClasses$2(PreserveOptionsSupport.java:250)
+    ...
+    Suppressed: com.oracle.svm.shared.util.VMError$HostedError: Reflection metadata cannot be queried before analysis is complete.
+        ...
+        at ...ProgressReporter.printAnalysisStatistics(ProgressReporter.java:523)
+```
+
+Both errors are GraalVM defects:
+
+- The suppressed `HostedError` is already filed as oracle/graal#14823. When an
+  analysis fails for any reason, the builder's cleanup prints statistics that
+  can only be read after a finished analysis, so this error comes with every
+  failed build. It does not cause the failure and blocks nothing; there is
+  nothing more to file.
+- The primary `NoClassDefFoundError` is the failure itself, and it was not yet
+  filed. With `-H:Preserve=path=`, the builder registers the jar's serializable
+  lambdas for serialization together with the classes they capture.
+  `WriteJmsP$Supplier` creates such a lambda that captures itself, and it
+  declares a field of type `jakarta.jms.Connection`, from an optional
+  dependency that is not on the classpath. The builder fails the whole build
+  instead of skipping that class, although it tolerates missing optional
+  classes elsewhere.
+
+When a Forge run you run or monitor labels an issue `human-intervention` and its
+comment shows a GraalVM signal, take it to a ticket yourself:
+
+1. Read the failing state's full log under
+   `forge/runs/forge-<issue>-<attempt>/runtime/logs/`: the comment quotes only a
+   bounded excerpt, which can cut off the `Suppressed:` errors. Check every
+   error, the primary one and each `Suppressed:` one, against the signals of
+   §FS-graalvm-blocked-work.1; stop if none shows one.
+2. Search `oracle/graal` issues for each error that does. If the error that
+   fails the build is already reported, comment on that issue with this case,
+   unless it already names this library: the library, the error, and the
+   GraalVM version the run failed on. An error that only comes with the
+   failure, like oracle/graal#14823's, needs nothing.
+3. For an error no issue reports, reproduce the failure on the latest GraalVM GA
+   and EA the host gate uses. If it fails on either, file an `oracle/graal`
+   issue with the error, the versions it fails and passes on, and the steps
+   that reproduce it. If it passes on both, file nothing and say so on the
+   Forge issue.
+4. When the error that fails the build is a GraalVM defect, label the Forge
+   issue `graalvm-bug` and declare it in one comment that opens with both
+   tickets, as in `This is blocked on a GraalVM defect: oracle/graal#<n>
+   (GR-<n>).`, then gives the error, the versions, and the steps that
+   reproduce it. `GR-<n>` is the key of the Jira ticket the issue is mirrored
+   to, numbered apart from GitHub (oracle/graal#14799 is GR-80923), and only
+   Jira shows it: write `GR ticket pending` until a maintainer adds it.
+
+An agent that cannot file the ticket labels the item `human-intervention` and
+quotes the evidence instead. A workaround cites the ticket, so it can be
+removed once the fix reaches CI's GraalVM (§FS-graalvm-blocked-work.3).
 
 ## Reviewing hand-authored maintainer PRs
 
