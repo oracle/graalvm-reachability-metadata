@@ -48,7 +48,7 @@ import static org.assertj.core.api.Assertions.within;
 /// zone serves an address, against a real MariaDB server.
 public class DeliveryZoneGeometryTest {
 
-    private static final String IMAGE = "mariadb:13.0";
+    private static final String IMAGE = "mariadb:13.1";
 
     private static final String CONTAINER = "real-use-mariadb-geometry-" + UUID.randomUUID();
 

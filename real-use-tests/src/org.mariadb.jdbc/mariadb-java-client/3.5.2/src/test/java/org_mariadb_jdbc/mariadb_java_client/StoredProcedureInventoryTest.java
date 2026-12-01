@@ -41,7 +41,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// an application without a pool or `DataSource` bootstraps it.
 public class StoredProcedureInventoryTest {
 
-    private static final String IMAGE = "mariadb:13.0";
+    private static final String IMAGE = "mariadb:13.1";
 
     private static final String CONTAINER = "real-use-mariadb-routines-" + UUID.randomUUID();
 
