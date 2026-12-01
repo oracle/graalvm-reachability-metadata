@@ -108,6 +108,9 @@
           "type": "boolean",
           "description": "When true, expresses the intent to exclude outdated built-in metadata shipped with Native Image for the matched versions."
         },
+        "compatibility": {
+          "$ref": "#/$defs/compatibility"
+        },
         "allowed-packages": {
           "type": "array",
           "description": "Packages expected to contain metadata entries for this library. Used by CI checks.",
@@ -145,6 +148,23 @@
           "uniqueItems": true,
           "items": {
             "$ref": "#/$defs/moduleCoordinate"
+          }
+        }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [ "args" ],
+      "properties": {
+        "args": {
+          "type": "array",
+          "description": "Ordered Native Image command-line arguments needed for compatibility with this library version.",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
           }
         }
       }

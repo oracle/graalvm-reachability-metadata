@@ -29,6 +29,7 @@ public record MetadataVersionsIndexEntry(
         String defaultFor,
         @JsonProperty("metadata-version")
         String metadataVersion,
+        CompatibilityConfiguration compatibility,
         @JsonProperty("test-version")
         String testVersion,
         @JsonProperty("source-code-url")
@@ -67,6 +68,7 @@ public record MetadataVersionsIndexEntry(
                 this.override(),
                 this.defaultFor(),
                 this.metadataVersion(),
+                this.compatibility(),
                 this.testVersion(),
                 this.sourceCodeUrl(),
                 this.repositoryUrl(),
@@ -97,6 +99,7 @@ public record MetadataVersionsIndexEntry(
                 this.override(),
                 this.defaultFor(),
                 this.metadataVersion(),
+                this.compatibility(),
                 this.testVersion(),
                 this.sourceCodeUrl(),
                 this.repositoryUrl(),
