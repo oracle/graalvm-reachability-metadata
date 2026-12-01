@@ -87,7 +87,7 @@ class BlogSchemaUpgradeIntrospectionTest {
                 "-e", "MARIADB_ROOT_PASSWORD=$PASSWORD",
                 "-e", "MARIADB_DATABASE=blog",
                 "-p", "127.0.0.1:$port:3306",
-                "mariadb:13.0",
+                "mariadb:13.1",
             )
             awaitConnection(TimeUnit.SECONDS.toMillis(180))
         }

@@ -48,7 +48,7 @@ import org.junit.jupiter.api.io.TempDir;
  */
 public class MariaDbWarehouseRoutinesMigrationTest {
 
-    private static final String IMAGE = "mariadb:13.0";
+    private static final String IMAGE = "mariadb:13.1";
 
     private static final String ROOT_PASSWORD = "warehouse-secret";
 

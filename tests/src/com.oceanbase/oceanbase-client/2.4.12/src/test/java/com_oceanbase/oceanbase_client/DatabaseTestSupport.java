@@ -46,7 +46,7 @@ public abstract class DatabaseTestSupport {
     }
 
     protected static final class MySqlServer implements AutoCloseable {
-        private static final String IMAGE = "docker.io/library/mariadb:13.0";
+        private static final String IMAGE = "docker.io/library/mariadb:13.1";
         private final String name = "oceanbase-test-" + UUID.randomUUID();
         private final Path directory;
         private int port;

@@ -43,7 +43,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// every test that makes the primary fail reaches it through a port no other test uses.
 public class OrderServiceFailoverTest {
 
-    private static final String IMAGE = "mariadb:13.0";
+    private static final String IMAGE = "mariadb:13.1";
 
     private static final String RUN = UUID.randomUUID().toString();
 

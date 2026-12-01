@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Runs Flyway against a MariaDB server so that the MariaDB database support of flyway-mysql performs the work.
 public class MariaDBDatabaseTest {
 
-    private static final String IMAGE = "mariadb:13.0";
+    private static final String IMAGE = "mariadb:13.1";
 
     private static final String ROOT_PASSWORD = "flyway-secret";
 

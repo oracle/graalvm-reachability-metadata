@@ -43,7 +43,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// two databases of one MariaDB server, acting as the transaction manager itself.
 public class DistributedTransferTest {
 
-    private static final String IMAGE = "mariadb:13.0";
+    private static final String IMAGE = "mariadb:13.1";
 
     private static final String CONTAINER = "real-use-mariadb-xa-" + UUID.randomUUID();
 

@@ -43,7 +43,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// connection from `MariaDbDataSource` and compete for the same seats on a real MariaDB server.
 public class SeatReservationLockingTest {
 
-    private static final String IMAGE = "mariadb:13.0";
+    private static final String IMAGE = "mariadb:13.1";
 
     private static final String CONTAINER = "real-use-mariadb-seats-" + UUID.randomUUID();
 
