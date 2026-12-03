@@ -9,12 +9,13 @@ navigation only (§GOAL-maximize-library-coverage).
 
 ## 1. Evidence sources
 
-Four sources feed navigation. Each answers one question the others cannot:
+Five sources feed navigation. Each answers one question the others cannot:
 
 | Source | Answers | Blind to |
 | --- | --- | --- |
 | Analysis call-tree CSV dump | what can call what | whether a call ever happens |
 | Sampled stacks (`samplingProfiles`) | where execution runs hot | cold code, which is every target |
+| Recorded calling contexts (`callingContexts`) | every stack that entered a library method, with its exact count | methods the compiler cannot probe: hidden classes such as lambda bodies, and entry points |
 | Instrumented counters (`conditionalProfiles`, `virtualInvokeProfiles`) | how often each branch successor ran; which receiver types each virtual call site saw | branches the compiler removed |
 | Bytecode control-flow table | where each branch leads | how often anything ran |
 
@@ -24,13 +25,25 @@ implementation answered a virtual call. A sampler has counts, but a timer misses
 cold code, and every deep target is cold by definition. Instrumented counters
 close both gaps.
 
+A recorded calling context is a stack the run took, not one a timer happened to
+catch: an image built with calling-context recording records every distinct
+stack that reaches the entry of a library method, inlined frames included, and
+counts it exactly. A stack that ran once is recorded once. It proves the whole
+chain from the test into the method, so a route that starts from one needs no
+static hop to reach its caller (§AR-code-coverage-deep-navigation.2). A profile
+without the section keeps sampled routes; the section is optional evidence,
+never a gate.
+
 ### 1.1 One build, one run
 
 The PGO lane's native test image is built with `--pgo-instrument` and
-`--pgo-sampling` together, and one run of the suite dumps one `.iprof` that
-carries both the sampled and the instrumented sections. The call-tree CSVs come
-from the same build, so the static graph, the samples, and the counters always
-describe the same image. The instrumented run is slower than a sampled one;
+`--pgo-sampling` together, plus `-H:+PGOCallingContexts` wherever the selected
+`native-image` lists that option, and one run of the suite dumps one `.iprof`
+that carries the sampled, the recorded, and the instrumented sections. A
+toolchain without the option builds without it and its profile has no
+`callingContexts` section, so the run keeps sampled routes
+(§AR-code-coverage-deep-navigation.1) rather than failing. The call-tree CSVs come from the same build, so the static graph, the
+samples, the recorded stacks, and the counters always describe the same image. The instrumented run is slower than a sampled one;
 next to a native build that already takes minutes, one slower run per deep pass
 is an acceptable price for exact counts.
 
@@ -87,18 +100,61 @@ a caller that never ran leaves it judging code that never executed, with no
 fork or dispatch to name. Route search therefore never continues out of an
 uncovered method, and only a covered method may make the last call.
 
-The covered prefix is the shortest one from a sampled frame or, when no
-sampled frame joins, from a public API inventory entry JaCoCo reports covered,
+Without recorded contexts, the covered prefix is the shortest one from a
+sampled frame or, when no sampled frame joins, from a public API inventory
+entry JaCoCo reports covered,
 and it governs routing and ranking only. It may be any length: no method on it
 is JaCoCo-uncovered, so it only shows the agent how existing tests reach the
-caller. Only a route from a sampled frame enters the agent prompt: its observed
-path is the evidence the agent follows, and a public-entry route has none to
+caller. Only a route with an observed stack enters the agent prompt: that
+stack is the evidence the agent follows, and a public-entry route has none to
 show. Public-entry routes stay ranked in the JSON report and enter the prompt
-once a later run samples a frame on their covered prefix.
+once a later run observes a frame on their covered prefix.
 
-`Observed` is one chain: every frame of the group's most frequent sampled
-stack, from the test method JUnit invoked down to the group's divergence, the
-route's first method and its observed callee. Nothing between them is left out
+When the profile carries recorded calling contexts
+(§AR-code-coverage-deep-navigation.1), a target's route
+starts at a recorded stack whose innermost frame is a covered caller of the
+target. The stack is exact evidence of how a test reaches that caller, so the
+only static step left is the uncovered call itself; no static hop stands in for
+a call nobody saw. A step after it that stays inside the callee's source-level
+method, such as a factory stub reaching its constructor, is free, as in sampled
+route search, so the constructor is routed by the same stack. A target usually has several covered callers, and each
+caller several recorded stacks; the one shown is the shortest: the fewest
+library frames from the innermost test frame — or from the outermost library
+frame, when the stack holds no test frame — down to the caller, and a stack
+with a test frame before one without. Equal lengths break on the higher reach
+count of the call into the target (§AR-code-coverage-deep-navigation.3), then
+the higher record count, then the
+canonical ids of the caller and of the stack. A recorded route shows its own
+stack rather than a most frequent one, and says how many times it ran.
+
+Both rules classify a stack's frames the way `Observed` does: a frame is a test
+frame when its source file exists in a test suite, and a library frame when its
+declaring type belongs to the library — to the library method list, when the
+run supplies one. A JDK, dependency, framework, or synthetic frame between them
+is neither and adds nothing to the distance. A class name never decides: a
+coverage test need not end in `Test`, and a library may ship a type that does,
+so a name-based guess would measure from the wrong frame and pick a different
+stack.
+
+A profile that carries recorded contexts prompts recorded routes only. A
+sampled route would show a chain with a static hop nobody saw, which is the
+thing the recording exists to remove, so sampled routes then stay ranked in the
+JSON report beside public-entry ones. A target none of whose covered callers
+was recorded — a caller the compiler cannot probe, or one JaCoCo covers that
+the native run never entered — keeps that route there, and enters the prompt
+once a later run records a stack into one of its callers. A profile without the
+section still prompts sampled routes, and the report carries a caveat saying so,
+so a run on a toolchain that cannot record is never silently a lesser one. A
+profile whose recorded stacks route no target, because none ends in a covered
+method the graph knows, leaves the prompt empty, and its caveat says that too.
+
+`Observed` is one chain: every frame of the group's stack — its recorded
+stack, or for a sampled group its most frequent sampled stack — from the test
+method JUnit invoked down to the group's divergence, the route's first method
+and its observed callee. The group's heading names its evidence, `Observed
+(recorded, ran once):` or `Observed (sampled):`, since the agent may trust
+every arrow of a recorded chain and only the frames of a sampled one. Nothing
+between them is left out
 or moved aside, so the chain reads in the order the code ran: the test's own
 helpers and lambdas, an assertion library that runs a lambda for the test, a
 JDK frame such as `DriverManager` ahead of the driver's `connect` or a stream
@@ -116,10 +172,11 @@ body or only the generated class that runs it. A test frame carries its line,
 `flushes() (line 8)`, and the group names each test file under the chain,
 relative to the indexed test project the prompt states once near its top. A
 frame is a test frame when its source file exists in a test suite, not by its
-package, since a coverage test may live in a test-only package. The stack is
-the most frequent one with a test frame that reaches the group, whichever suite
-the test is in: the test that drives the code most is the one to start from. A
-group whose samples have no test frame starts the chain at the stack's
+package, since a coverage test may live in a test-only package. A recorded
+group shows its route's stack. A sampled group shows the most frequent sampled
+stack with a test frame that reaches it, whichever suite the test is in: the
+test that drives the code most is the one to start from. Either chain starts at
+the stack's outermost test frame, or, when the stack holds none, at its
 outermost library frame.
 
 A test frame's line comes from the sample's bci through the line table of the
@@ -146,7 +203,8 @@ as not present in the current graph. A target present in the graph without such
 a route remains in the full JSON report as a no-route candidate: it lies more
 than one uncovered call past executed code, and becomes routable once a pass
 covers a caller. Neither condition changes its JaCoCo status, and only targets
-routed from a sampled frame enter the agent prompt. On a kafka-streams 3.6.2 replay the earlier
+routed from an observed stack — a recorded one, or a sampled one when the
+profile records none — enter the agent prompt. On a kafka-streams 3.6.2 replay the earlier
 rule, which let a route cross uncovered methods, routed 907 internal targets,
 622 of them through an uncovered method and 658 classified `no-fork`; this rule
 routes 250 internal and 314 public targets, 45 of them `no-fork`, while
@@ -155,7 +213,7 @@ routes 250 internal and 314 public targets, 45 of them `no-fork`, while
 The prompt navigation stays compact and groups paths that share a divergence:
 
 ```text
-Observed:
+Observed (recorded, ran 3 times):
 JsonApiTest.readsObjects() (line 31) → readAll() (line 52) → JsonApi.read(...) → Parser.parse(...) → parseJson(...)
 Test file: src/test/java/com/example/JsonApiTest.java
 
@@ -169,7 +227,8 @@ Branches not taken:
     branch 3 at line 45: parseXML(...) at line 45
 ```
 
-`Observed` is sampled guidance only. Every `Uncovered paths` target is
+`Observed` is guidance only: it shows how the suite already reaches the
+divergence, never what is covered. Every `Uncovered paths` target is
 uncovered according to exact JaCoCo evidence. The agent must reach internal
 methods through the shown public behavior rather than invoke implementation
 methods directly.
@@ -196,10 +255,12 @@ nothing there.
 Distance is the primary ranking key. Every route has exactly one uncovered
 call, so distance counts no obstacles; it measures how far the shown evidence
 starts from the caller, and at distance 1 the caller is itself the sampled
-frame or public entry. Equal-distance ties break, in order, on
-fewer unobserved dispatch steps, a sampled join before a public-entry join, the
-higher reach count of the target's diagnosis (§AR-code-coverage-deep-navigation.3), the higher sample count, and
-the canonical id. The reach count is how often the fork ran, or how often the
+frame or public entry. A recorded route's distance counts the same way along
+its stack, from the test frame to the target, so its evidence starts where the
+test does. Equal-distance ties break, in order, on fewer unobserved dispatch
+steps, a recorded join before a sampled one before a public-entry join, the
+higher reach count of the target's diagnosis (§AR-code-coverage-deep-navigation.3),
+the higher sample count, and the canonical id. The reach count is how often the fork ran, or how often the
 dispatch site ran: how much existing test traffic arrives where the target
 diverges. It measures how easy the divergence point is to get to, not how hard
 it is to flip, so it only orders ties and never overrides distance.

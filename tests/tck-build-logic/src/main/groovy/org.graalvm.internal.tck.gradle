@@ -497,6 +497,12 @@ Provider<List<String>> pgoBuildArgs = providers.provider {
                             "it samples at a fixed period, so a period of ${pgoSamplingPeriodMicros} cannot be applied."
             )
         }
+        // Recorded calling contexts are optional route evidence: a toolchain that does not
+        // list the option still yields a profile Forge routes from samples
+        // (§forge/AR-code-coverage-deep-navigation.1.1).
+        if (expertOptions =~ /\bPGOCallingContexts\b/) {
+            buildArgs.add("-H:+PGOCallingContexts")
+        }
         buildArgs.add("-H:+PrintAnalysisCallTree")
         buildArgs.add("-H:PrintAnalysisCallTreeType=CSV")
         buildArgs.add("-H:-UnlockExperimentalVMOptions")

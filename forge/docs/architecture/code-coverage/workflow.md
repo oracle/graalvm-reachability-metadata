@@ -236,9 +236,10 @@ split into deterministic utilities plus a workflow engine:
   `forge/utility_scripts/code_coverage_profile_report.py`; the profiled image
   and call-tree CSVs are produced by the `nativeTestPGOSampling` and
   `runNativeTestPGO` harness tasks (`--pgo-instrument --pgo-sampling
-  -H:PGOSamplingPeriodMicros=<micros> -H:+PrintAnalysisCallTree
-  -H:PrintAnalysisCallTreeType=CSV`, the sampling period only on a
-  toolchain that advertises it (§root/AR-test-harness); the run dumps the profile through
+  -H:PGOSamplingPeriodMicros=<micros> -H:+PGOCallingContexts
+  -H:+PrintAnalysisCallTree -H:PrintAnalysisCallTreeType=CSV`, the sampling
+  period and calling contexts only on a toolchain that advertises them
+  (§root/AR-test-harness); the run dumps the profile through
   `-XX:ProfilesDumpFile`). Profile `<`-chain contexts are leaf-first
   (`callee:bci<caller:bci`), so sampled stacks read right-to-left from the root.
 - **Identity model** — normalizes API inventory, JaCoCo, call-tree CSV, and
@@ -1063,7 +1064,8 @@ A code coverage improvement run is successful only when all of these hold:
   uncovered, or unknown status.
 - A prompted route's only uncovered method is its target, called from a method
   JaCoCo reports covered (§AR-code-coverage-deep-navigation.2). Distance is the
-  shortest such route from a sampled frame; every other ranking preference
+  shortest such route from a recorded stack, or from a sampled frame when the
+  profile records none; every other ranking preference
   only breaks equal-distance ties (§AR-code-coverage-deep-navigation.2.2).
 - Full JSON retains every deep target and path record. Prompt Markdown contains
   at most 200 actionable methods and uses compact `Observed` /

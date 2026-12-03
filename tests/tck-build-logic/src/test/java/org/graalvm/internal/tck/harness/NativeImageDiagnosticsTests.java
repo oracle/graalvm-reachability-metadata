@@ -45,14 +45,26 @@ class NativeImageDiagnosticsTests {
     @Test
     void profilingStaysOnTheTestExecutable() throws IOException {
         Path project = LayerBuildOptionsTestFixture.create(tempDir, "", true);
-        fakeNativeImage("PGOSamplingPeriodMicros");
+        fakeNativeImage("PGOSamplingPeriodMicros PGOCallingContexts");
         Map<String, List<String>> options = options(runner(project, "nativeTestPGOSampling",
                 "-PpgoSamplingPeriodMicros=200").build());
 
         List<String> instrumentation = List.of("--pgo-instrument", "--pgo-sampling",
-                "-H:PGOSamplingPeriodMicros=200", "-H:+PrintAnalysisCallTree", "-H:PrintAnalysisCallTreeType=CSV");
+                "-H:PGOSamplingPeriodMicros=200", "-H:+PGOCallingContexts", "-H:+PrintAnalysisCallTree",
+                "-H:PrintAnalysisCallTreeType=CSV");
         assertThat(options.get("test")).containsAll(instrumentation);
         assertThat(options.get("base")).doesNotContainAnyElementsOf(instrumentation);
+    }
+
+    @Test
+    void callingContextsAreOmittedWhereTheToolchainLacksThem() throws IOException {
+        Path project = LayerBuildOptionsTestFixture.create(tempDir, "", true);
+        fakeNativeImage("other expert options");
+        Map<String, List<String>> options = options(runner(project, "nativeTestPGOSampling",
+                "-PpgoSamplingPeriodMicros=100").build());
+
+        assertThat(options.get("test")).contains("--pgo-instrument", "--pgo-sampling")
+                .doesNotContain("-H:+PGOCallingContexts");
     }
 
     @Test
