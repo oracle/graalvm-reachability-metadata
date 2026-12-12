@@ -29,7 +29,6 @@ import org.springframework.amqp.rabbit.support.ListenerExecutionFailedException;
 import org.springframework.aot.hint.MemberCategory;
 import org.springframework.aot.hint.RuntimeHints;
 import org.springframework.aot.hint.TypeHint;
-import org.springframework.boot.amqp.autoconfigure.RabbitProperties;
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName;
 import org.springframework.cloud.function.context.config.MessageConverterHelper;
 import org.springframework.cloud.stream.binder.ExtendedConsumerProperties;
@@ -233,7 +232,7 @@ public class Spring_cloud_stream_binder_rabbitTest {
         FailingConnectionFactory connectionFactory = new FailingConnectionFactory();
         RabbitExchangeQueueProvisioner provisioner = new RabbitExchangeQueueProvisioner(connectionFactory);
         RabbitMessageChannelBinder binder = new RabbitMessageChannelBinder(
-                connectionFactory, new RabbitProperties(), provisioner);
+                connectionFactory, RabbitTestProperties.create(), provisioner);
         RabbitConsumerProperties consumer = new RabbitConsumerProperties();
         consumer.setQueueNameGroupOnly(true);
         RabbitProducerProperties producer = new RabbitProducerProperties();

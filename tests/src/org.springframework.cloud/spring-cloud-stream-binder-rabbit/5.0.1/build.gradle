@@ -10,6 +10,8 @@ plugins {
 
 String libraryVersion = tck.testedLibraryVersion.get()
 
+sourceSets.test.java.srcDir(libraryVersion.startsWith('5.0.') ? 'src/boot40/java' : 'src/boot41/java')
+
 dependencies {
     testImplementation "org.springframework.cloud:spring-cloud-stream-binder-rabbit:$libraryVersion"
     testImplementation 'org.assertj:assertj-core:3.22.0'
