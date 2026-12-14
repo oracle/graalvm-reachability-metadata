@@ -42,6 +42,22 @@ class RealUseTasksTests {
     }
 
     @Test
+    void layeredSuitesUseSeparateProjectsAndDedicatedLayers() throws IOException {
+        Project project = createProject();
+        String coordinate = "com.example:demo:1.0.1";
+        Path realUse = Files.createDirectories(tempDir.resolve("real-use-tests/src/com.example/demo/1.0.1"));
+        DedicatedLayerTestInvocationTask regular = project.getTasks().create("testDedicatedLayer", DedicatedLayerTestInvocationTask.class);
+        DedicatedLayerTestInvocationTask scenarios = project.getTasks().create("realUseDedicatedLayer", DedicatedLayerTestInvocationTask.class);
+        scenarios.getRealUseSuite().set(true);
+
+        assertThat(scenarios.computeMatchingCoordinates("1/2")).containsExactly(coordinate);
+        assertThat(scenarios.workingDirsFor(coordinate)).containsExactly(realUse);
+        assertThat(scenarios.baseLayerFileFor(coordinate)).isNotEqualTo(regular.baseLayerFileFor(coordinate));
+        assertThat(regular.commandFor(coordinate)).contains("-PincludeCodeCoverageSuite=true");
+        assertThat(scenarios.commandFor(coordinate)).doesNotContain("-PincludeCodeCoverageSuite=true");
+    }
+
+    @Test
     void javaTestCollectsAgentMetadataOnlyWhenAsked() throws IOException {
         Project project = createProject();
         RealUseJavaTestInvocationTask task = project.getTasks().create("realUseJavaTest", RealUseJavaTestInvocationTask.class);

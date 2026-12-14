@@ -366,6 +366,20 @@ tasks.register("testDedicatedLayer", DedicatedLayerTestInvocationTask.class) { t
     task.setGroup(JavaBasePlugin.VERIFICATION_GROUP)
 }
 
+// §FS-tests.3.8: real-use projects share layer construction and have their own selection.
+tasks.register("realUseSharedLayer", SharedLayerTestInvocationTask.class) { task ->
+    task.description = "Run real-use Native Image tests with a shared JDK layer"
+    task.group = JavaBasePlugin.VERIFICATION_GROUP
+    task.realUseSuite.set(true)
+    task.dependsOn(tasks.named("buildBaseLayer"))
+}
+
+tasks.register("realUseDedicatedLayer", DedicatedLayerTestInvocationTask.class) { task ->
+    task.description = "Run real-use Native Image tests with a dedicated library layer"
+    task.group = JavaBasePlugin.VERIFICATION_GROUP
+    task.realUseSuite.set(true)
+}
+
 tasks.register("validateIndexFiles", ValidateIndexFilesTask.class) { task ->
     task.setDescription("Checks content of index.json files for matching coordinates or files")
     task.setGroup(JavaBasePlugin.VERIFICATION_GROUP)

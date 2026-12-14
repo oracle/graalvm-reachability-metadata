@@ -9,9 +9,12 @@ Every Sunday at 00:30 UTC (`30 0 * * 0`) and on manual dispatch. The scheduled
 run checks every supported library on the default branch with GraalVM `latest-ea`
 and the `current-defaults` Native Image mode, using the cached shared base layer
 (§AR-test-harness.3). An `all` selection uses 32 independent shared-layer
-shards and 128 independent dedicated-layer shards to reduce the work each job
+metadata shards and 128 independent dedicated-layer metadata shards to reduce the work each job
 must finish within the six-hour hosted-runner limit (§FS-repository-functional-spec.6).
-One workflow run executes all selected shards in a single matrix with at most
+Real-use projects add 16 shared and 32 dedicated shards over the real-use
+project set when the selected revision provides the real-use layered tasks
+(§FS-tests.3.8). The metadata shards also compile and run their
+coverage extension tests. One workflow run executes all selected shards in a single matrix with at most
 64 jobs executing concurrently, preserving the existing concurrency limit.
 Each available slot can run any remaining shard without waiting for a batch
 to finish. A test failure never suppresses other shards; cancellation stops
@@ -25,7 +28,7 @@ preparation succeeding alone never represents a passing sweep.
 Manual dispatch defaults to both lanes, `master`,
 `all`, and `latest-ea`; it may instead select one lane, a different ref,
 coordinate, JDK, or mode. A concrete coordinate or explicit shard creates one
-job per selected lane. The shared lane uses a JDK base; the dedicated lane
+job per suite and selected layout. The shared lane uses a JDK base; the dedicated lane
 creates a base containing the tested library for each coordinate
 (§AR-test-harness.3).
 Dedicated layers are deleted after each coordinate to bound runner disk use;
