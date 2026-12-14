@@ -72,28 +72,37 @@ jobs:
           COORDINATES: ${{ inputs.coordinates || 'all' }}
           LAYER_SELECTION: ${{ inputs.lane || 'All Layered Tests' }}
         run: |
+          # A manual dispatch can target an older revision of the layered harness.
+          real_use=false
+          if grep -Fq 'tasks.register("realUseSharedLayer"' tests/tck-build-logic/src/main/groovy/org.graalvm.internal.tck-harness.gradle; then
+            real_use=true
+          fi
           matrix="$(jq -cn \
             --arg coordinates "${COORDINATES}" \
+            --argjson real_use "${real_use}" \
             --arg selection "${LAYER_SELECTION}" '
             [
               {
                 selection: "Shared Layered Tests",
-                shards: 32,
+                shards: 32, realUseShards: 16,
                 name: "Shared"
               },
               {
                 selection: "Dedicated Layered Tests",
-                shards: 128,
+                shards: 128, realUseShards: 32,
                 name: "Dedicated"
               }
             ]
             | if $selection == "All Layered Tests" then . else map(select(.selection == $selection)) end
             | {include: [
                 .[] as $lane
+                | ( {name: "Metadata", shards: $lane.shards},
+                    {name: "Real-use", shards: $lane.realUseShards} ) as $suite
+                | select($suite.name == "Metadata" or $real_use)
                 | (if $coordinates == "all" then
-                    range(1; $lane.shards + 1) | "\(.)/\($lane.shards)"
+                    range(1; $suite.shards + 1) | "\(.)/\($suite.shards)"
                   else $coordinates end) as $coordinate
-                | {lane: $lane.name, coordinates: $coordinate}
+                | {lane: $lane.name, suite: $suite.name, coordinates: $coordinate}
               ]}')"
           echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
 
