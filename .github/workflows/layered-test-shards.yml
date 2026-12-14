@@ -22,7 +22,7 @@ permissions:
   contents: read
 jobs:
   test:
-    name: "${{ matrix.lane }} ${{ matrix.coordinates }}"
+    name: "${{ matrix.suite }} ${{ matrix.lane }} ${{ matrix.coordinates }}"
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
@@ -33,7 +33,8 @@ jobs:
       GVM_TCK_NATIVE_IMAGE_MODE: ${{ inputs.native-image-mode }}
       COORDINATES: ${{ matrix.coordinates }}
       LAYER_NAME: ${{ matrix.lane }}
-      LAYER_TASK: ${{ matrix.lane == 'Shared' && 'testSharedLayer' || 'testDedicatedLayer' }}
+      TEST_SUITE: ${{ matrix.suite }}
+      LAYER_TASK: ${{ matrix.suite == 'Real-use' && (matrix.lane == 'Shared' && 'realUseSharedLayer' || 'realUseDedicatedLayer') || matrix.lane == 'Shared' && 'testSharedLayer' || 'testDedicatedLayer' }}
       FAILURE_REPORT_NAME: ${{ matrix.lane == 'Shared' && 'shared-layer-test-failures.txt' || 'dedicated-layer-test-failures.txt' }}
       EXCLUDED_COORDINATES_FILE: ${{ matrix.lane == 'Shared' && 'tests/tck-build-logic/src/main/resources/shared-layered-test-exclusions.txt' || 'tests/tck-build-logic/src/main/resources/dedicated-layer-test-exclusions.txt' }}
       DELETE_DEDICATED_LAYER: ${{ matrix.lane == 'Dedicated' }}
@@ -92,9 +93,14 @@ jobs:
 
       - name: "Pull allowed docker images"
         run: |
-          ./gradlew pullAllowedDockerImages -Pcoordinates="${COORDINATES}"
+          options=()
+          if [[ "${TEST_SUITE}" == "Real-use" ]]; then
+            options+=(--real-use)
+          fi
+          ./gradlew pullAllowedDockerImages "${options[@]}" -Pcoordinates="${COORDINATES}"
 
       - name: "Check metadata files content"
+        if: matrix.suite == 'Metadata'
         run: |
           ./gradlew checkMetadataFiles -Pcoordinates="${COORDINATES}"
 

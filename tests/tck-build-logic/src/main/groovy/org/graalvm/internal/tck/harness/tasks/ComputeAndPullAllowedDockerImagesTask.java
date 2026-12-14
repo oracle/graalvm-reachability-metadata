@@ -50,6 +50,15 @@ public abstract class ComputeAndPullAllowedDockerImagesTask extends DefaultTask 
     @Optional
     public abstract Property<@NotNull String> getCoordinates();
 
+    /// Pull the images for the same real-use projects as the layered shard (§FS-tests.3.8).
+    @Input
+    @Option(option = "real-use", description = "Select coordinates from the real-use suite")
+    public abstract Property<Boolean> getRealUse();
+
+    public ComputeAndPullAllowedDockerImagesTask() {
+        getRealUse().convention(false);
+    }
+
     @Option(option = "coordinates", description = "Coordinate filter (group[:artifact[:version]] or k/n fractional batch)")
     public void setCoordinatesOption(String value) {
         getCoordinates().set(value);
@@ -76,7 +85,12 @@ public abstract class ComputeAndPullAllowedDockerImagesTask extends DefaultTask 
         String filter = effectiveCoordinateFilter();
 
         List<String> matching;
-        if (CoordinateUtils.isFractionalBatch(filter)) {
+        if (getRealUse().get()) {
+            matching = tck.getMatchingRealUseCoordinates(filter);
+            if (matching.isEmpty()) {
+                return;
+            }
+        } else if (CoordinateUtils.isFractionalBatch(filter)) {
             int[] frac = CoordinateUtils.parseFraction(filter);
             assert frac != null : "Already checked";
             List<String> all = tck.getMatchingCoordinatesStrict("all");

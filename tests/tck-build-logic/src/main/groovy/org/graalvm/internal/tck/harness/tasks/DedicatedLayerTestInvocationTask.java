@@ -30,7 +30,8 @@ public abstract class DedicatedLayerTestInvocationTask extends SharedLayerTestIn
 
     @Override
     protected File baseLayerFileFor(String coordinates) {
-        return BaseLayerUtils.resolveDedicatedLayerFile(getProject(), coordinates);
+        String key = getRealUseSuite().get() ? "real-use-tests/" + coordinates : coordinates;
+        return BaseLayerUtils.resolveDedicatedLayerFile(getProject(), key);
     }
 
     @Override
