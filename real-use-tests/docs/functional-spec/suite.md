@@ -84,8 +84,7 @@ not metadata: moving one into `metadata/` is a separate change held to
 
 ## 3. How the suite is exercised
 
-- The suite runs only through its own tasks, one for the JVM and one for
-  Native Image, with the standard `-Pcoordinates=` filter
+- The suite runs only through its own JVM and Native Image tasks, with the standard `-Pcoordinates=` filter
   (§AR-real-use-test-harness.2). In CI, the `tests/` jobs never run a
   real-use test, and the real-use job never runs a `tests/` test. Style
   checks run no tests, so they cover both suites.
@@ -98,9 +97,13 @@ not metadata: moving one into `metadata/` is a separate change held to
   request that changes no real-use project reports success without running
   one. A change under `metadata/` does not trigger the suite: shipped metadata
   is additive, and real-use work never changes it (§FS-real-use-tests.2.1).
-- The suite runs on one GraalVM lane: the latest GraalVM early-access build,
+- The standalone real-use PR gate runs on one GraalVM lane: the latest GraalVM early-access build,
   with Native Image's current defaults. It does not run on the JDK 25 LTS line
   or with the future-defaults mode. Those lanes check that the shipped
   metadata keeps working, which is the job of the `tests/` suite
   (§root/FS-tests). A real-use scenario is an example of how the library is
   used, and only the newest GraalVM is of interest for that.
+- The layered sweep also runs the selected real-use projects with the shared
+  JDK base and the dedicated library base (§root/FS-tests.3.8). Each layout
+  uses the sweep's selected revision, toolchain, and mode. Real-use jobs select
+  and shard the projects that exist under the real-use suite.
