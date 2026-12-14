@@ -189,3 +189,12 @@ Filtering retains resolved dependency artifacts while excluding the
 coordinate's test JAR, compiled test classes, and test resources. Test-only
 code therefore remains in the application layer, and no dependency JAR is
 rewritten or discarded merely because it overlaps another dependency.
+
+### 3.8 Additional scenarios in layered runs
+
+Both layer layouts exercise the regular coordinate tests together with their
+tracked code-coverage extension when present (§forge/AR-code-coverage-improvement.4.1).
+Separate real-use jobs exercise the consumer scenarios in §real-use-tests/FS-real-use-tests.3
+with the same layer layouts. Each suite uses its own projects and reports its
+own failures. Adding scenarios does not expand the set of library versions
+selected by the regular layered sweep.
