@@ -790,6 +790,13 @@ graalvmNative {
     }
     binaries {
         test {
+            resources {
+                autodetection {
+                    // NBT 1.1.20's native-test setup replaces the convention-backed defaults
+                    // when it adds its JUnit resource exclusion. Restore the standard exclusions.
+                    addDefaultDetectionExclusions()
+                }
+            }
             if (override) {
                 excludeConfig.put(libraryGAV, [".*"])
             }
