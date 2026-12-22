@@ -161,7 +161,7 @@ sequenceDiagram
     App->>NBT: invoke plugin
     NBT->>Artifact: resolve packaged metadata bundle
     Artifact-->>NBT: metadata + index.json per artifact
-    NBT->>NBT: for each application dependency,<br/>pick metadata version via index.json<br/>(tested-versions → default-for → latest)
+    NBT->>NBT: for each application dependency,<br/>pick metadata version via index.json<br/>(tested-versions → default-for →<br/>same release line → latest)
     NBT->>NI: pass selected metadata directories
     NI-->>App: native image with reflection / JNI /<br/>resources / serialization / proxies registered
 ```
@@ -198,7 +198,11 @@ The schema follows semver. **Minor- and patch-version bumps** (e.g., `v2.1.0` �
 1. `v ∈ tested-versions` → use that entry's `metadata-version` directory directly.
 2. `default-for` regex matches `v` → use that entry.
 
-If neither matches and the user has enabled `useLatestVersion` on the query (Gradle: `useLatestMetadataVersion()`), the plugin falls back to the entry with `latest: true` (at most one per file). Otherwise no metadata is loaded for that coordinate. `skipped-versions` is consumed by the test harness and the libraries-and-frameworks page, not by the plugin at native-image time.
+If neither matches, the plugin falls back to the entry with `latest: true` (at most one per file). The library query enables this fallback with `useLatestConfigWhenVersionIsUntested()`, and both plugins enable it for every dependency; a query without it loads no metadata for that coordinate. A metadata version that the user pins for a module (Gradle `moduleToConfigVersion`, Maven `<metadataVersion>`) replaces the whole lookup.
+
+native-build-tools releases that include graalvm/native-build-tools#1087 and #1089 refine the fallback for a dependency the build resolves directly. A version's major line is its leading number. When the `latest` entry lists no version on `v`'s major line, in `tested-versions` or as its `metadata-version`, the plugin first uses the entry whose tested version is closest to `v` on the same `major.minor` line, then on the same major line: the highest not above `v`, or else the lowest above it. It uses `latest` only when neither line has a tested version, and then logs a warning that the metadata comes from another major version. Selection is unchanged whenever `latest` covers `v`'s major line, and metadata loaded through `requires` keeps the plain fallback. `default-for` remains the way for an index to choose metadata for a range explicitly; the line rule only stops an untested release from crossing to another major version. This repository's own test harness follows the order of the native-build-tools version pinned in `gradle/libs.versions.toml`, so it applies the line rule only once that pin is raised.
+
+`skipped-versions` is consumed by the test harness and the libraries-and-frameworks page, not by the plugin at native-image time.
 
 ```mermaid
 flowchart TD
@@ -210,12 +214,18 @@ flowchart TD
     DefaultFor -- no --> UseLatestOpt{"Query has<br/><code>useLatestVersion</code>?"}
     UseLatestOpt -- no --> NoMatch(["No metadata available<br/>for this coordinate"])
     UseLatestOpt -- yes --> Latest{"Any entry with<br/><code>latest: true</code>?"}
-    Latest -- yes --> UseLatest["Use that entry's<br/><code>metadata-version/</code>"]
+    Latest -- yes --> Covers{"<code>latest</code> entry tested<br/>on the major line of <code>v</code>?"}
+    Covers -- yes --> UseLatest["Use that entry's<br/><code>metadata-version/</code>"]
+    Covers -- no --> SameLine{"Tested version on the<br/>minor, then major line of <code>v</code>?"}
+    SameLine -- yes --> UseSameLine["Use the entry with the<br/>closest tested version"]
+    SameLine -- no --> UseLatestWarn["Use the <code>latest</code> entry<br/>and log a warning"]
     Latest -- no --> NoMatch
 
     UseTested --> Aux["Apply auxiliary contracts:<br/><code>requires</code> → also load listed artifacts<br/><code>override: true</code> → suppress built-in metadata"]
     UseDefault --> Aux
     UseLatest --> Aux
+    UseSameLine --> Aux
+    UseLatestWarn --> Aux
     Aux --> Done(["Pass selected metadata<br/>directory to native-image"])
 ```
 
