@@ -43,7 +43,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// JSON document the platform queries on the server.
 public class MerchantAccountTypeMappingTest {
 
-    private static final String IMAGE = "mariadb:13.0";
+    private static final String IMAGE = "mariadb:13.1";
 
     private static final String CONTAINER = "real-use-mariadb-types-" + UUID.randomUUID();
 

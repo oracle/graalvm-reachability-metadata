@@ -42,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// compares it with the model it expects before deciding what to migrate.
 public class SchemaIntrospectionTest {
 
-    private static final String IMAGE = "mariadb:13.0";
+    private static final String IMAGE = "mariadb:13.1";
 
     private static final String CONTAINER = "real-use-mariadb-schema-" + UUID.randomUUID();
 

@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// connection per request, the way a servlet application talks to its database.
 public class PooledSessionStoreTest {
 
-    private static final String IMAGE = "mariadb:13.0";
+    private static final String IMAGE = "mariadb:13.1";
 
     private static final String CONTAINER = "real-use-mariadb-pool-" + UUID.randomUUID();
 

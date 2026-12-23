@@ -45,7 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// never shift, while ticket purchases are instants every office must agree on.
 public class FlightScheduleTimeZoneTest {
 
-    private static final String IMAGE = "mariadb:13.0";
+    private static final String IMAGE = "mariadb:13.1";
 
     private static final String CONTAINER = "real-use-mariadb-timezones-" + UUID.randomUUID();
 

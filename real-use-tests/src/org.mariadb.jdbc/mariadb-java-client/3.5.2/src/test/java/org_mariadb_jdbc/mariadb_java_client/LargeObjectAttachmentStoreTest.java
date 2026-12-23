@@ -48,7 +48,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// file contents in `MEDIUMBLOB` columns and their extracted text in `LONGTEXT`.
 public class LargeObjectAttachmentStoreTest {
 
-    private static final String IMAGE = "mariadb:13.0";
+    private static final String IMAGE = "mariadb:13.1";
 
     private static final String CONTAINER = "real-use-mariadb-lobs-" + UUID.randomUUID();
 

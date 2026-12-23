@@ -39,7 +39,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// fetch, the way a reporting job pages through history, against a real MariaDB server.
 public class LedgerExportStreamingTest {
 
-    private static final String IMAGE = "mariadb:13.0";
+    private static final String IMAGE = "mariadb:13.1";
 
     private static final String CONTAINER = "real-use-mariadb-streaming-" + UUID.randomUUID();
 
