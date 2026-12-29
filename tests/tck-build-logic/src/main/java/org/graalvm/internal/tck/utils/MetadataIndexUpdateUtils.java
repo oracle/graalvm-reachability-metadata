@@ -338,6 +338,7 @@ public final class MetadataIndexUpdateUtils {
                 null, // override
                 null, // default-for
                 newCoords.version(), // metadata-version
+                null, // compatibility
                 testVersion, // test-version
                 null, // source-code-url
                 null, // repository-url

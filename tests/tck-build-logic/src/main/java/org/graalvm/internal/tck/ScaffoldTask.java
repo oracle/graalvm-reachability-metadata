@@ -247,6 +247,7 @@ class ScaffoldTask extends DefaultTask {
                 oldEntry.override(),
                 oldEntry.defaultFor(),
                 oldEntry.metadataVersion(),
+                oldEntry.compatibility(),
                 oldEntry.testVersion(),
                 oldEntry.sourceCodeUrl(),
                 oldEntry.repositoryUrl(),
@@ -360,6 +361,7 @@ class ScaffoldTask extends DefaultTask {
                 null, // override
                 null, // default-for
                 coordinates.version(), // metadata-version
+                null, // compatibility
                 null, // test-version
                 discoveredMetadata == null ? null : discoveredMetadata.sourceCodeUrl(),
                 discoveredMetadata == null ? null : discoveredMetadata.repositoryUrl(),
