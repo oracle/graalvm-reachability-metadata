@@ -47,7 +47,7 @@ public abstract class GrypeTask extends DefaultTask {
     private String newCommit;
     private String baseCommit;
 
-    private static final String JQ_MATCHER = " | jq -c '.matches | .[] | .vulnerability | select(.severity | (contains(\"High\") or contains(\"Critical\")))'";
+    private static final String JQ_MATCHER = ".matches | .[] | .vulnerability | select(.severity | (contains(\"High\") or contains(\"Critical\")))";
     private static final String DOCKERFILE_DIRECTORY = "allowed-docker-images";
     private static final String DOCKERFILE_PATH = "tests/tck-build-logic/src/main/resources/" + DOCKERFILE_DIRECTORY;
     private static final String FROM_DIRECTIVE = "FROM";
@@ -157,15 +157,22 @@ public abstract class GrypeTask extends DefaultTask {
     private Vulnerabilities getVulnerabilities(String image) throws IOException {
         int numberOfHigh = 0;
         int numberOfCritical = 0;
-        String[] command = {"-c", "grype -o json " + image + JQ_MATCHER};
-
-        // call Grype to get vulnerabilities
-        ByteArrayOutputStream execOutput = new ByteArrayOutputStream();
+        // Run the commands separately: a shell pipeline returns only the status of jq,
+        // which can hide a failed Grype scan (§AR-scan-docker-images).
+        ByteArrayOutputStream grypeOutput = new ByteArrayOutputStream();
         getExecOperations().exec(execSpec -> {
-            execSpec.setExecutable("/bin/sh");
-            execSpec.setArgs(List.of(command));
-            execSpec.setStandardOutput(execOutput);
-        });
+            execSpec.commandLine("grype", "-o", "json", image);
+            execSpec.setStandardOutput(grypeOutput);
+        }).assertNormalExitValue();
+
+        ByteArrayOutputStream execOutput = new ByteArrayOutputStream();
+        try (ByteArrayInputStream grypeInput = new ByteArrayInputStream(grypeOutput.toByteArray())) {
+            getExecOperations().exec(execSpec -> {
+                execSpec.commandLine("jq", "-c", JQ_MATCHER);
+                execSpec.setStandardInput(grypeInput);
+                execSpec.setStandardOutput(execOutput);
+            }).assertNormalExitValue();
+        }
 
         // parse Grype output
         ByteArrayInputStream inputStream = new ByteArrayInputStream(execOutput.toByteArray());

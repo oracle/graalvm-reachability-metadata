@@ -196,6 +196,9 @@ free of high findings.
 The baseline is read from the base commit the task is given rather than from a
 fixed branch, so a pull request is measured against the commit it branched from.
 
+Grype and jq run as separate commands. If either command fails, the scan task fails
+instead of treating the image as having no vulnerabilities.
+
 ### AR-sync-docker-images: Sync Docker images
 
 On PRs touching `allowed-docker-images/**` (Dependabot updates), synchronizes
